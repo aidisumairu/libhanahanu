@@ -1,0 +1,183 @@
+/*
+*	The "vulkan" backend (Vulkan 1.1): the same design as the opengl backend. The game's image presented by the present
+*	pass (shaders/vulkan_present.frag: scaling, aspect, the filters, the overlay) into the swapchain image, the dev UI
+*	over it (ImGui's Vulkan backend). The API loaded at run time (VulkanFunctions.h); the SPIR-V committed
+*	(shaders/spirv/, cmake/HanahanuVulkan.cmake).
+*
+*	Frames: two in flight, each with its command buffer (begun at the first upload or draw of a pass, submitted by
+*	present()), its staging buffer and its fence; uploads during the present pass (the dev panels' images, made while
+*	the dev UI is built) go to the slot's upload command buffer, submitted just before it. Images the GPU reads are re-made (after waiting for the device) only
+*	when they must grow or change size.
+*/
+
+#pragma once
+
+#include "hanahanu/platform/gpu/GpuBackend.h"
+#include "hanahanu/platform/gpu/VulkanFunctions.h"
+
+#include <array>
+#include <unordered_map>
+#include <vector>
+
+
+namespace hanahanu::platform::gpu
+{
+
+	class VulkanBackend : public GpuBackend
+	{
+	public:
+		~VulkanBackend() override		{ destroy(); }
+
+		BackendType getType() const override		{ return BackendType::Vulkan; }
+		std::string getDescription() const override		{ return mDescription; }
+
+		bool create(SDL_Window* window, bool vsync) override;
+		void destroy() override;
+		bool setVSync(bool enabled) override;
+		void getOutputSize(int& width, int& height) const override;
+
+		void upload(const Framebuffer& image) override;
+		void drawGame(const Presentation& presentation) override;
+		void present() override;
+		bool readOutput(Framebuffer& image) override;
+
+		void uploadOverlay(const Framebuffer* overlay) override;
+		double getGpuMs() const override				{ return mGpuMs; }
+
+		bool startImGui() override;
+		void stopImGui() override;
+		void newImGuiFrame() override;
+		void renderImGui() override;
+
+		uint64 createTexture(int width, int height) override;
+		bool updateTexture(uint64 texture, const Framebuffer& image) override;
+		void destroyTexture(uint64 texture) override;
+
+	private:
+		struct Texture
+		{
+			VkImage mImage = VK_NULL_HANDLE;
+			VkDeviceMemory mMemory = VK_NULL_HANDLE;
+			VkImageView mView = VK_NULL_HANDLE;
+			VkFormat mFormat = VK_FORMAT_UNDEFINED;
+			int mWidth = 0;
+			int mHeight = 0;
+			VkImageLayout mLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		};
+
+		struct Buffer
+		{
+			VkBuffer mBuffer = VK_NULL_HANDLE;
+			VkDeviceMemory mMemory = VK_NULL_HANDLE;
+			uint8* mMapped = nullptr;
+			VkDeviceSize mSize = 0;
+		};
+
+		struct Slot
+		{
+			VkCommandBuffer mCommands = VK_NULL_HANDLE;
+			VkCommandBuffer mUploads = VK_NULL_HANDLE;		// uploads recorded while the present pass is open
+			VkSemaphore mImageAvailable = VK_NULL_HANDLE;
+			VkFence mFence = VK_NULL_HANDLE;
+			Buffer mStaging;
+			VkDeviceSize mStagingUsed = 0;
+		};
+
+		// Texture uses: what the image is made for (format, alpha)
+		enum class Kind : uint8 { Image, ImageWithAlpha, Data, Output };
+
+	private:
+		bool createDevice(std::string* outError);
+		bool createSwapchain(std::string* outError);
+		void destroySwapchain();
+		bool createPipelines(std::string* outError);
+		bool createTexture(Texture& texture, int width, int height, VkFormat format, Kind kind);
+		void destroyTexture(Texture& texture);
+		bool createBuffer(Buffer& buffer, VkDeviceSize size, VkBufferUsageFlags usage);
+		void destroyBuffer(Buffer& buffer);
+		uint32 findMemoryType(uint32 typeBits, VkMemoryPropertyFlags properties) const;
+
+		// The pass's recording
+		VkCommandBuffer beginRecording();
+		VkCommandBuffer transferCommands();							// the recording, or its uploads during the present pass
+		// The slot's recording (its uploads first) submitted: with the acquired image's semaphores when `present`
+		void submitSlot(bool present);
+		void submitAndWait();										// the recording so far, done (no swapchain image)
+		// Into this slot's staging buffer; UINT64_MAX if it's full during the present pass (the upload skipped)
+		VkDeviceSize stage(const void* data, VkDeviceSize size);
+		bool copyToTexture(Texture& texture, const void* pixels, VkDeviceSize size);
+		// Makes `texture` at least / exactly that size (after waiting for the device); true if it was re-made
+		bool ensureTexture(Texture& texture, int width, int height, VkFormat format, Kind kind, bool exact);
+		void updateDescriptors();
+		void barrier(VkCommandBuffer commands, Texture& texture, VkImageLayout layout);
+
+	private:
+		VulkanFunctions mVk;
+		SDL_Window* mWindow = nullptr;
+		std::string mDescription;
+		bool mVSync = true;
+
+		VkInstance mInstance = VK_NULL_HANDLE;
+		VkSurfaceKHR mSurface = VK_NULL_HANDLE;
+		VkPhysicalDevice mPhysicalDevice = VK_NULL_HANDLE;
+		VkPhysicalDeviceMemoryProperties mMemoryProperties = {};
+		VkDevice mDevice = VK_NULL_HANDLE;
+		uint32 mQueueFamily = 0;
+		VkQueue mQueue = VK_NULL_HANDLE;
+		VkCommandPool mCommandPool = VK_NULL_HANDLE;
+
+		// Swapchain
+		VkSwapchainKHR mSwapchain = VK_NULL_HANDLE;
+		VkFormat mSwapchainFormat = VK_FORMAT_UNDEFINED;
+		VkExtent2D mExtent = {};
+		bool mSwapchainReadable = false;			// TRANSFER_SRC (readOutput)
+		bool mSwapchainDirty = false;
+		std::vector<VkImage> mSwapchainImages;
+		std::vector<VkImageView> mSwapchainViews;
+		std::vector<VkFramebuffer> mSwapchainFramebuffers;
+		std::vector<VkSemaphore> mRenderFinished;	// per swapchain image
+		uint32 mMinImageCount = 2;
+
+		// Frames in flight
+		static constexpr int SLOT_COUNT = 2;
+		std::array<Slot, SLOT_COUNT> mSlots;
+		int mSlot = 0;
+		bool mRecording = false;
+		bool mUploadRecording = false;
+		std::vector<Texture> mDeferredTextures;		// dev textures removed during a present pass
+		std::vector<uint64> mDeferredIds;
+		int mImageIndex = -1;						// the acquired swapchain image
+		bool mInPresentPass = false;
+		bool mPresentSubmitted = false;				// readOutput submitted the pass already
+
+		// Passes and pipelines
+		VkRenderPass mPresentPass = VK_NULL_HANDLE;
+		VkSampler mNearest = VK_NULL_HANDLE;
+		VkSampler mLinear = VK_NULL_HANDLE;
+		VkDescriptorSetLayout mPresentSetLayout = VK_NULL_HANDLE;
+		VkPipelineLayout mPresentLayout = VK_NULL_HANDLE;
+		VkPipeline mPresentPipeline = VK_NULL_HANDLE;
+		VkDescriptorPool mDescriptorPool = VK_NULL_HANDLE;
+		VkDescriptorSet mPresentSets[2] = {};			// [linear (1) or nearest (0)]
+
+		// Images
+		Texture mImage;								// the game's image
+		Texture mOverlay;
+		Texture mDummy;								// 1x1, where an image is missing
+		bool mOverlayOn = false;
+		Buffer mReadback;
+
+
+		// Dev textures (ImGui descriptor set -> image)
+		std::unordered_map<uint64, Texture> mDevTextures;
+		bool mImGui = false;
+
+		// GPU time: two timestamps per slot (its recording's start and end), read after its fence
+		VkQueryPool mQueryPool = VK_NULL_HANDLE;
+		double mTimestampPeriod = 0.0;				// nanoseconds per tick
+		std::array<bool, SLOT_COUNT> mTimed = {};
+		double mGpuMs = -1.0;
+		void writeEndTimestamp(VkCommandBuffer commands);
+	};
+
+}

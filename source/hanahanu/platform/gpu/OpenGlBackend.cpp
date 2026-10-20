@@ -1,0 +1,462 @@
+/*
+*	The OpenGL backends (see OpenGlBackend.h).
+*/
+
+#include "hanahanu/platform/gpu/OpenGlBackend.h"
+#include "hanahanu/platform/gpu/GlPresentRules.h"
+#include "hanahanu/core/Framebuffer.h"
+#include "hanahanu/core/Log.h"
+#include "hanahanu/platform/Window.h"
+
+#include <SDL3/SDL.h>
+#include <imgui.h>
+#include <imgui_impl_opengl3.h>
+#include <imgui_impl_sdl3.h>
+
+#include <bit>
+#include <format>
+#include <vector>
+
+
+namespace hanahanu::platform::gpu
+{
+
+	namespace
+	{
+		// A quad over the viewport from the vertex number (no vertex buffer); texture row 0 at the top
+		const char* const VERTEX_SHADER = R"(
+out vec2 vUv;
+void main()
+{
+	vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+	vUv = vec2(corner.x, 1.0 - corner.y);
+	gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+
+		// The parameters of shaders/present_rules.glsl (the rules themselves: GlPresentRules.h, made from that file)
+		const char* const FRAGMENT_DECLARATIONS = R"(
+uniform sampler2D uImage;
+uniform sampler2D uOverlay;
+uniform vec2 uSize;
+uniform int uPixelArt;
+uniform int uOverlayOn;
+uniform int uShader;
+#define PRESENT_SIZE uSize
+#define PRESENT_PIXEL_ART uPixelArt
+#define PRESENT_SHADER uShader
+#define PRESENT_OVERLAY_ON uOverlayOn
+in vec2 vUv;
+out vec4 oColor;
+)";
+
+		const char* const FRAGMENT_MAIN = R"(
+void main()
+{
+	oColor = presentPixel(vUv, gl_FragCoord.x);
+}
+)";
+
+		GLuint compileShader(GlFunctions& gl, GLenum type, const std::string& source, std::string* outError)
+		{
+			const GLuint shader = gl.CreateShader(type);
+			const GLchar* text = source.c_str();
+			gl.ShaderSource(shader, 1, &text, nullptr);
+			gl.CompileShader(shader);
+			GLint status = 0;
+			gl.GetShaderiv(shader, GL_COMPILE_STATUS, &status);
+			if (status == 0)
+			{
+				GLint length = 0;
+				gl.GetShaderiv(shader, GL_INFO_LOG_LENGTH, &length);
+				std::string log(static_cast<size_t>(std::max(length, 1)), '\0');
+				gl.GetShaderInfoLog(shader, length, nullptr, log.data());
+				*outError = "shader: " + log;
+				gl.DeleteShader(shader);
+				return 0;
+			}
+			return shader;
+		}
+	}
+
+	void OpenGlBackend::prepareWindow()
+	{
+		SDL_GL_ResetAttributes();
+#if defined(__ANDROID__)
+		mEs = true;
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
+		mEs = false;
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+#endif
+		SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+		SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+		SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
+	}
+
+	bool OpenGlBackend::create(SDL_Window* window, bool vsync)
+	{
+		mWindow = window;
+		SDL_GLContext context = SDL_GL_CreateContext(window);
+		if (nullptr == context)
+		{
+			HANAHANU_LOG_WARNING("{} backend: can't create the OpenGL{} context: {}", getBackendName(BackendType::OpenGl), mEs ? " ES 3.0" : " 3.3", SDL_GetError());
+			return false;
+		}
+		mContext = context;
+		SDL_GL_MakeCurrent(window, context);
+		std::string error;
+		if (!mGl.load(&error) || !buildProgram(&error))
+		{
+			HANAHANU_LOG_WARNING("{} backend: {}", getBackendName(BackendType::OpenGl), error);
+			destroy();
+			return false;
+		}
+		const auto text = [this](GLenum name)
+		{
+			const GLubyte* value = mGl.GetString(name);
+			return std::string((nullptr != value) ? reinterpret_cast<const char*>(value) : "?");
+		};
+		mDescription = std::format("OpenGL {} ({}, {})", text(GL_VERSION), text(GL_RENDERER), text(GL_VENDOR));
+		mGl.GenVertexArrays(1, &mVertexArray);
+		if (mGl.hasTimerQueries())
+			mGl.GenQueries(QUERY_COUNT, mQueries);
+		setVSync(vsync);
+		return true;
+	}
+
+	bool OpenGlBackend::buildProgram(std::string* outError)
+	{
+		const std::string header = mEs ? "#version 300 es\nprecision highp float;\n" : "#version 330 core\n";
+		const GLuint vertex = compileShader(mGl, GL_VERTEX_SHADER, header + VERTEX_SHADER, outError);
+		if (0 == vertex)
+			return false;
+		const GLuint fragment = compileShader(mGl, GL_FRAGMENT_SHADER, header + FRAGMENT_DECLARATIONS + PRESENT_RULES_GLSL + FRAGMENT_MAIN, outError);
+		if (0 == fragment)
+		{
+			mGl.DeleteShader(vertex);
+			return false;
+		}
+		mProgram = mGl.CreateProgram();
+		mGl.AttachShader(mProgram, vertex);
+		mGl.AttachShader(mProgram, fragment);
+		mGl.LinkProgram(mProgram);
+		mGl.DeleteShader(vertex);
+		mGl.DeleteShader(fragment);
+		GLint status = 0;
+		mGl.GetProgramiv(mProgram, GL_LINK_STATUS, &status);
+		if (status == 0)
+		{
+			GLint length = 0;
+			mGl.GetProgramiv(mProgram, GL_INFO_LOG_LENGTH, &length);
+			std::string log(static_cast<size_t>(std::max(length, 1)), '\0');
+			mGl.GetProgramInfoLog(mProgram, length, nullptr, log.data());
+			*outError = "shader program: " + log;
+			return false;
+		}
+		mGl.UseProgram(mProgram);
+		mGl.Uniform1i(mGl.GetUniformLocation(mProgram, "uImage"), 0);
+		mGl.Uniform1i(mGl.GetUniformLocation(mProgram, "uOverlay"), 1);
+		mOverlayOnLocation = mGl.GetUniformLocation(mProgram, "uOverlayOn");
+		mSizeLocation = mGl.GetUniformLocation(mProgram, "uSize");
+		mPixelArtLocation = mGl.GetUniformLocation(mProgram, "uPixelArt");
+		mShaderLocation = mGl.GetUniformLocation(mProgram, "uShader");
+		return true;
+	}
+
+	void OpenGlBackend::destroy()
+	{
+		if (nullptr == mContext)
+			return;
+		SDL_GL_MakeCurrent(mWindow, static_cast<SDL_GLContext>(mContext));
+		if (mImGui)
+			stopImGui();
+		destroyExtension();
+		mGameTexture = 0;
+		if (0 != mQueries[0])
+			mGl.DeleteQueries(QUERY_COUNT, mQueries);
+		for (int i = 0; i < QUERY_COUNT; ++i)
+		{
+			mQueries[i] = 0;
+			mQueryPending[i] = false;
+		}
+		mQueryActive = -1;
+		mGpuMs = -1.0;
+		if (nullptr != mGl.DeleteTextures && 0 != mTexture)
+			mGl.DeleteTextures(1, &mTexture);
+		if (nullptr != mGl.DeleteTextures && 0 != mOverlay)
+			mGl.DeleteTextures(1, &mOverlay);
+		mOverlay = 0;
+		mOverlayWidth = 0;
+		mOverlayHeight = 0;
+		mOverlayOn = false;
+		if (nullptr != mGl.DeleteVertexArrays && 0 != mVertexArray)
+			mGl.DeleteVertexArrays(1, &mVertexArray);
+		if (nullptr != mGl.DeleteProgram && 0 != mProgram)
+			mGl.DeleteProgram(mProgram);
+		mTexture = 0;
+		mTextureWidth = 0;
+		mTextureHeight = 0;
+		mVertexArray = 0;
+		mProgram = 0;
+		SDL_GL_DestroyContext(static_cast<SDL_GLContext>(mContext));		// with the dev textures
+		mContext = nullptr;
+		mWindow = nullptr;
+		advanceGeneration();
+	}
+
+	bool OpenGlBackend::setVSync(bool enabled)
+	{
+		if (!SDL_GL_SetSwapInterval(enabled ? 1 : 0))
+		{
+			HANAHANU_LOG_WARNING("Can't set V-Sync: {}", SDL_GetError());
+			return false;
+		}
+		return true;
+	}
+
+	void OpenGlBackend::getOutputSize(int& width, int& height) const
+	{
+		width = 0;
+		height = 0;
+		if (nullptr != mWindow)
+			SDL_GetWindowSizeInPixels(mWindow, &width, &height);
+	}
+
+	GLuint OpenGlBackend::makeTexture(int width, int height, GLenum filter, bool alpha)
+	{
+		GLuint texture = 0;
+		mGl.GenTextures(1, &texture);
+		mGl.BindTexture(GL_TEXTURE_2D, texture);
+		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, static_cast<GLint>(filter));
+		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, static_cast<GLint>(filter));
+		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		// 0x00RRGGBB: bytes B, G, R, 0 on little-endian machines, 0, R, G, B on big-endian ones
+		const bool little = (std::endian::native == std::endian::little);
+		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, static_cast<GLint>(little ? GL_BLUE : GL_GREEN));
+		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_G, static_cast<GLint>(little ? GL_GREEN : GL_BLUE));
+		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, static_cast<GLint>(little ? GL_RED : GL_ALPHA));
+		// (alpha: 0xAARRGGBB, the top byte the alpha)
+		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, static_cast<GLint>(!alpha ? GL_ONE : little ? GL_ALPHA : GL_RED));
+		mGl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+		return texture;
+	}
+
+	void OpenGlBackend::upload(const Framebuffer& image)
+	{
+		if (nullptr == mContext || image.getWidth() <= 0 || image.getHeight() <= 0 || 0 != mGameTexture)
+			return;				// (an extension's texture is the image instead)
+		startTiming();
+		if (image.getWidth() != mTextureWidth || image.getHeight() != mTextureHeight)
+		{
+			if (0 != mTexture)
+				mGl.DeleteTextures(1, &mTexture);
+			mTexture = makeTexture(image.getWidth(), image.getHeight(), GL_LINEAR, false);
+			mTextureWidth = image.getWidth();
+			mTextureHeight = image.getHeight();
+		}
+		mGl.BindTexture(GL_TEXTURE_2D, mTexture);
+		mGl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		mGl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, image.getWidth(), image.getHeight(), GL_RGBA, GL_UNSIGNED_BYTE, image.getPixels());
+	}
+
+	void OpenGlBackend::drawGame(const Presentation& presentation)
+	{
+		startTiming();
+		int outputWidth = 0;
+		int outputHeight = 0;
+		getOutputSize(outputWidth, outputHeight);
+		mGl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+		mGl.Disable(GL_SCISSOR_TEST);
+		mGl.Disable(GL_BLEND);
+		mGl.Disable(GL_DEPTH_TEST);
+		mGl.Disable(GL_CULL_FACE);
+		mGl.Viewport(0, 0, outputWidth, outputHeight);
+		mGl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+		mGl.Clear(GL_COLOR_BUFFER_BIT);
+		const bool extension = (0 != mGameTexture);
+		const GLuint source = extension ? mGameTexture : mTexture;
+		const int sourceWidth = extension ? mGameWidth : mTextureWidth;
+		const int sourceHeight = extension ? mGameHeight : mTextureHeight;
+		if (0 == source)
+			return;
+
+		const Rect rect = computeGameRect(outputWidth, outputHeight, sourceWidth, sourceHeight, presentation);
+		mGl.Viewport(static_cast<GLint>(rect.mX), static_cast<GLint>(outputHeight - rect.mY - rect.mHeight),
+			static_cast<GLsizei>(rect.mWidth), static_cast<GLsizei>(rect.mHeight));
+		mGl.UseProgram(mProgram);
+		mGl.BindVertexArray(mVertexArray);
+		const bool overlay = mOverlayOn;		// (sampled by uv: also over a larger image)
+		mGl.Uniform1i(mOverlayOnLocation, overlay ? 1 : 0);
+		mGl.ActiveTexture(GL_TEXTURE0 + 1);
+		mGl.BindTexture(GL_TEXTURE_2D, overlay ? mOverlay : 0);
+		mGl.ActiveTexture(GL_TEXTURE0);
+		mGl.BindTexture(GL_TEXTURE_2D, source);
+		const GLint filter = static_cast<GLint>((presentation.mFilter == FilterMode::Nearest) ? GL_NEAREST : GL_LINEAR);
+		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+		if (overlay)
+		{
+			mGl.ActiveTexture(GL_TEXTURE0 + 1);
+			mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+			mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+			mGl.ActiveTexture(GL_TEXTURE0);
+		}
+		mGl.Uniform2f(mSizeLocation, static_cast<GLfloat>(sourceWidth), static_cast<GLfloat>(sourceHeight));
+		mGl.Uniform1i(mPixelArtLocation, (presentation.mFilter == FilterMode::PixelArt) ? 1 : 0);
+		mGl.Uniform1i(mShaderLocation, static_cast<GLint>(presentation.mShader));
+		mGl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+		mGl.BindVertexArray(0);
+		mGl.Viewport(0, 0, outputWidth, outputHeight);
+	}
+
+	void OpenGlBackend::setGameTexture(GLuint texture, int width, int height)
+	{
+		mGameTexture = texture;
+		mGameWidth = width;
+		mGameHeight = height;
+	}
+
+	void OpenGlBackend::startTiming()
+	{
+		if (0 == mQueries[0] || mQueryActive >= 0 || mQueryPending[mQueryNext])
+			return;
+		mQueryActive = mQueryNext;
+		mQueryNext = (mQueryNext + 1) % QUERY_COUNT;
+		mGl.BeginQuery(GL_TIME_ELAPSED, mQueries[mQueryActive]);
+	}
+
+	void OpenGlBackend::endTiming()
+	{
+		if (mQueryActive >= 0)
+		{
+			mGl.EndQuery(GL_TIME_ELAPSED);
+			mQueryPending[mQueryActive] = true;
+			mQueryActive = -1;
+		}
+		for (int i = 0; i < QUERY_COUNT; ++i)
+		{
+			if (!mQueryPending[i])
+				continue;
+			GLint available = 0;
+			mGl.GetQueryObjectiv(mQueries[i], GL_QUERY_RESULT_AVAILABLE, &available);
+			if (available == 0)
+				continue;
+			GLuint64 nanoseconds = 0;
+			mGl.GetQueryObjectui64v(mQueries[i], GL_QUERY_RESULT, &nanoseconds);
+			mGpuMs = double(nanoseconds) / 1e6;
+			mQueryPending[i] = false;
+		}
+	}
+
+	void OpenGlBackend::present()
+	{
+		endTiming();
+		SDL_GL_SwapWindow(mWindow);
+	}
+
+	void OpenGlBackend::uploadOverlay(const Framebuffer* overlay)
+	{
+		mOverlayOn = false;
+		if (nullptr == mContext || nullptr == overlay || overlay->getWidth() <= 0 || overlay->getHeight() <= 0)
+			return;
+		if (overlay->getWidth() != mOverlayWidth || overlay->getHeight() != mOverlayHeight)
+		{
+			if (0 != mOverlay)
+				mGl.DeleteTextures(1, &mOverlay);
+			mOverlay = makeTexture(overlay->getWidth(), overlay->getHeight(), GL_LINEAR, true);
+			mOverlayWidth = overlay->getWidth();
+			mOverlayHeight = overlay->getHeight();
+		}
+		mGl.BindTexture(GL_TEXTURE_2D, mOverlay);
+		mGl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		mGl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, overlay->getWidth(), overlay->getHeight(), GL_RGBA, GL_UNSIGNED_BYTE, overlay->getPixels());
+		mOverlayOn = true;
+	}
+
+	bool OpenGlBackend::readOutput(Framebuffer& image)
+	{
+		int width = 0;
+		int height = 0;
+		getOutputSize(width, height);
+		if (nullptr == mContext || width <= 0 || height <= 0)
+			return false;
+		std::vector<uint8> bytes(static_cast<size_t>(width) * height * 4);
+		mGl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+		mGl.PixelStorei(GL_PACK_ALIGNMENT, 4);
+		mGl.ReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, bytes.data());
+		image.resize(width, height);
+		for (int y = 0; y < height; ++y)
+		{
+			const uint8* row = bytes.data() + static_cast<size_t>(height - 1 - y) * width * 4;		// GL's rows go up
+			uint32* out = image.getRow(y);
+			for (int x = 0; x < width; ++x)
+				out[x] = (uint32(row[x * 4]) << 16) | (uint32(row[x * 4 + 1]) << 8) | row[x * 4 + 2];
+		}
+		return mGl.GetError() == GL_NO_ERROR;
+	}
+
+	bool OpenGlBackend::startImGui()
+	{
+		if (!ImGui_ImplSDL3_InitForOpenGL(mWindow, mContext))
+			return false;
+		if (!ImGui_ImplOpenGL3_Init(mEs ? "#version 300 es" : "#version 330 core"))
+		{
+			ImGui_ImplSDL3_Shutdown();
+			return false;
+		}
+		mImGui = true;
+		return true;
+	}
+
+	void OpenGlBackend::stopImGui()
+	{
+		if (!mImGui)
+			return;
+		ImGui_ImplOpenGL3_Shutdown();
+		ImGui_ImplSDL3_Shutdown();
+		mImGui = false;
+	}
+
+	void OpenGlBackend::newImGuiFrame()
+	{
+		ImGui_ImplOpenGL3_NewFrame();
+		ImGui_ImplSDL3_NewFrame();
+	}
+
+	void OpenGlBackend::renderImGui()
+	{
+		ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+	}
+
+	uint64 OpenGlBackend::createTexture(int width, int height)
+	{
+		if (nullptr == mContext || width <= 0 || height <= 0)
+			return 0;
+		return makeTexture(width, height, GL_NEAREST, false);
+	}
+
+	bool OpenGlBackend::updateTexture(uint64 texture, const Framebuffer& image)
+	{
+		if (nullptr == mContext)
+			return false;
+		mGl.BindTexture(GL_TEXTURE_2D, static_cast<GLuint>(texture));
+		mGl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		mGl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, image.getWidth(), image.getHeight(), GL_RGBA, GL_UNSIGNED_BYTE, image.getPixels());
+		return true;
+	}
+
+	void OpenGlBackend::destroyTexture(uint64 texture)
+	{
+		if (nullptr == mContext)
+			return;
+		const GLuint name = static_cast<GLuint>(texture);
+		mGl.DeleteTextures(1, &name);
+	}
+
+}
