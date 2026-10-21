@@ -446,77 +446,21 @@ namespace hanahanu::platform::gpu
 			return false;
 		}
 
-		// Pipelines: a triangle strip over the viewport, no blending; viewport and scissor dynamic
-		const auto makeModule = [this](const uint32_t* code, size_t size)
-		{
-			VkShaderModuleCreateInfo info { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
-			info.codeSize = size;
-			info.pCode = code;
-			VkShaderModule module = VK_NULL_HANDLE;
-			mVk.vkCreateShaderModule(mDevice, &info, nullptr, &module);
-			return module;
-		};
-		const VkShaderModule vertex = makeModule(SPIRV_VULKAN_QUAD_VERT, sizeof(SPIRV_VULKAN_QUAD_VERT));
-		const VkShaderModule presentFragment = makeModule(SPIRV_VULKAN_PRESENT_FRAG, sizeof(SPIRV_VULKAN_PRESENT_FRAG));
-		const auto makePipeline = [&](VkShaderModule fragment, VkPipelineLayout layout, VkRenderPass pass, VkPipeline& pipeline)
-		{
-			VkPipelineShaderStageCreateInfo stages[2] = { { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO }, { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO } };
-			stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-			stages[0].module = vertex;
-			stages[0].pName = "main";
-			stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-			stages[1].module = fragment;
-			stages[1].pName = "main";
-			VkPipelineVertexInputStateCreateInfo vertexInput { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
-			VkPipelineInputAssemblyStateCreateInfo assembly { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
-			assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
-			VkPipelineViewportStateCreateInfo viewport { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
-			viewport.viewportCount = 1;
-			viewport.scissorCount = 1;
-			VkPipelineRasterizationStateCreateInfo raster { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
-			raster.polygonMode = VK_POLYGON_MODE_FILL;
-			raster.cullMode = VK_CULL_MODE_NONE;
-			raster.lineWidth = 1.0f;
-			VkPipelineMultisampleStateCreateInfo multisample { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
-			multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-			VkPipelineColorBlendAttachmentState blendAttachment {};
-			blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-			VkPipelineColorBlendStateCreateInfo blend { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
-			blend.attachmentCount = 1;
-			blend.pAttachments = &blendAttachment;
-			const VkDynamicState dynamicStates[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
-			VkPipelineDynamicStateCreateInfo dynamic { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
-			dynamic.dynamicStateCount = 2;
-			dynamic.pDynamicStates = dynamicStates;
-			VkGraphicsPipelineCreateInfo info { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
-			info.stageCount = 2;
-			info.pStages = stages;
-			info.pVertexInputState = &vertexInput;
-			info.pInputAssemblyState = &assembly;
-			info.pViewportState = &viewport;
-			info.pRasterizationState = &raster;
-			info.pMultisampleState = &multisample;
-			info.pColorBlendState = &blend;
-			info.pDynamicState = &dynamic;
-			info.layout = layout;
-			info.renderPass = pass;
-			return mVk.vkCreateGraphicsPipelines(mDevice, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline) == VK_SUCCESS;
-		};
-		const bool pipelines = VK_NULL_HANDLE != vertex && VK_NULL_HANDLE != presentFragment
-			&& makePipeline(presentFragment, mPresentLayout, mPresentPass, mPresentPipeline);
-		for (VkShaderModule module : { vertex, presentFragment })
-			if (VK_NULL_HANDLE != module)
-				mVk.vkDestroyShaderModule(mDevice, module, nullptr);
+		// Pipelines
+		const VkShaderModule presentFragment = createShaderModule(SPIRV_VULKAN_PRESENT_FRAG, sizeof(SPIRV_VULKAN_PRESENT_FRAG));
+		const bool pipelines = VK_NULL_HANDLE != presentFragment && createQuadPipeline(presentFragment, mPresentLayout, mPresentPass, mPresentPipeline);
+		if (VK_NULL_HANDLE != presentFragment)
+			mVk.vkDestroyShaderModule(mDevice, presentFragment, nullptr);
 		if (!pipelines)
 		{
 			*outError = "can't create the pipelines";
 			return false;
 		}
 
-		// Descriptor sets: the present pass's, one per filter
-		VkDescriptorPoolSize poolSize { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * 2 };
+		// Descriptor sets: the present pass's, per source (the uploaded image, an extension's texture) and filter
+		VkDescriptorPoolSize poolSize { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4 * 2 };
 		VkDescriptorPoolCreateInfo poolInfo { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
-		poolInfo.maxSets = 2;
+		poolInfo.maxSets = 4;
 		poolInfo.poolSizeCount = 1;
 		poolInfo.pPoolSizes = &poolSize;
 		if (mVk.vkCreateDescriptorPool(mDevice, &poolInfo, nullptr, &mDescriptorPool) != VK_SUCCESS)
@@ -524,12 +468,12 @@ namespace hanahanu::platform::gpu
 			*outError = "can't create the descriptor pool";
 			return false;
 		}
-		VkDescriptorSetLayout layouts[2] = { mPresentSetLayout, mPresentSetLayout };
+		VkDescriptorSetLayout layouts[4] = { mPresentSetLayout, mPresentSetLayout, mPresentSetLayout, mPresentSetLayout };
 		VkDescriptorSetAllocateInfo allocateInfo { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
 		allocateInfo.descriptorPool = mDescriptorPool;
-		allocateInfo.descriptorSetCount = 2;
+		allocateInfo.descriptorSetCount = 4;
 		allocateInfo.pSetLayouts = layouts;
-		if (mVk.vkAllocateDescriptorSets(mDevice, &allocateInfo, mPresentSets) != VK_SUCCESS)
+		if (mVk.vkAllocateDescriptorSets(mDevice, &allocateInfo, &mPresentSets[0][0]) != VK_SUCCESS)
 		{
 			*outError = "can't allocate the descriptor sets";
 			return false;
@@ -546,6 +490,66 @@ namespace hanahanu::platform::gpu
 		submitAndWait();
 		updateDescriptors();
 		return true;
+	}
+
+	VkShaderModule VulkanBackend::createShaderModule(const uint32_t* code, size_t size)
+	{
+		VkShaderModuleCreateInfo info { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+		info.codeSize = size;
+		info.pCode = code;
+		VkShaderModule module = VK_NULL_HANDLE;
+		mVk.vkCreateShaderModule(mDevice, &info, nullptr, &module);
+		return module;
+	}
+
+	bool VulkanBackend::createQuadPipeline(VkShaderModule fragment, VkPipelineLayout layout, VkRenderPass pass, VkPipeline& pipeline)
+	{
+		const VkShaderModule vertex = createShaderModule(SPIRV_VULKAN_QUAD_VERT, sizeof(SPIRV_VULKAN_QUAD_VERT));
+		if (VK_NULL_HANDLE == vertex)
+			return false;
+		VkPipelineShaderStageCreateInfo stages[2] = { { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO }, { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO } };
+		stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+		stages[0].module = vertex;
+		stages[0].pName = "main";
+		stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+		stages[1].module = fragment;
+		stages[1].pName = "main";
+		VkPipelineVertexInputStateCreateInfo vertexInput { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
+		VkPipelineInputAssemblyStateCreateInfo assembly { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
+		assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+		VkPipelineViewportStateCreateInfo viewport { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
+		viewport.viewportCount = 1;
+		viewport.scissorCount = 1;
+		VkPipelineRasterizationStateCreateInfo raster { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
+		raster.polygonMode = VK_POLYGON_MODE_FILL;
+		raster.cullMode = VK_CULL_MODE_NONE;
+		raster.lineWidth = 1.0f;
+		VkPipelineMultisampleStateCreateInfo multisample { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
+		multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+		VkPipelineColorBlendAttachmentState blendAttachment {};
+		blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+		VkPipelineColorBlendStateCreateInfo blend { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
+		blend.attachmentCount = 1;
+		blend.pAttachments = &blendAttachment;
+		const VkDynamicState dynamicStates[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+		VkPipelineDynamicStateCreateInfo dynamic { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
+		dynamic.dynamicStateCount = 2;
+		dynamic.pDynamicStates = dynamicStates;
+		VkGraphicsPipelineCreateInfo info { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
+		info.stageCount = 2;
+		info.pStages = stages;
+		info.pVertexInputState = &vertexInput;
+		info.pInputAssemblyState = &assembly;
+		info.pViewportState = &viewport;
+		info.pRasterizationState = &raster;
+		info.pMultisampleState = &multisample;
+		info.pColorBlendState = &blend;
+		info.pDynamicState = &dynamic;
+		info.layout = layout;
+		info.renderPass = pass;
+		const bool created = mVk.vkCreateGraphicsPipelines(mDevice, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline) == VK_SUCCESS;
+		mVk.vkDestroyShaderModule(mDevice, vertex, nullptr);
+		return created;
 	}
 
 	void VulkanBackend::destroy()
@@ -620,6 +624,8 @@ namespace hanahanu::platform::gpu
 		mInPresentPass = false;
 		mPresentSubmitted = false;
 		mOverlayOn = false;
+		mGameTexture = nullptr;
+		mGameView = VK_NULL_HANDLE;
 		mWindow = nullptr;
 	}
 
@@ -913,11 +919,14 @@ namespace hanahanu::platform::gpu
 			write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 			writes.push_back(write);
 		};
-		for (int filter = 0; filter < 2; ++filter)
-		{
-			add(mPresentSets[filter], 0, mImage, (filter == 1) ? mLinear : mNearest);
-			add(mPresentSets[filter], 1, mOverlay, (filter == 1) ? mLinear : mNearest);
-		}
+		for (int source = 0; source < 2; ++source)
+			for (int filter = 0; filter < 2; ++filter)
+			{
+				const Texture& image = (source == 1 && nullptr != mGameTexture) ? *mGameTexture : (source == 1) ? mDummy : mImage;
+				add(mPresentSets[source][filter], 0, image, (filter == 1) ? mLinear : mNearest);
+				add(mPresentSets[source][filter], 1, mOverlay, (filter == 1) ? mLinear : mNearest);
+			}
+		mGameView = (nullptr != mGameTexture) ? mGameTexture->mView : VK_NULL_HANDLE;
 		for (size_t i = 0; i < writes.size(); ++i)
 			writes[i].pImageInfo = &images[i];
 		mVk.vkUpdateDescriptorSets(mDevice, uint32(writes.size()), writes.data(), 0, nullptr);
@@ -940,11 +949,22 @@ namespace hanahanu::platform::gpu
 
 	void VulkanBackend::upload(const Framebuffer& image)
 	{
-		if (VK_NULL_HANDLE == mDevice || image.getWidth() <= 0 || image.getHeight() <= 0 || mInPresentPass)
-			return;
+		if (VK_NULL_HANDLE == mDevice || image.getWidth() <= 0 || image.getHeight() <= 0 || mInPresentPass || nullptr != mGameTexture)
+			return;				// (an extension's texture is the image instead)
 		bool remade = ensureTexture(mImage, image.getWidth(), image.getHeight(), VK_FORMAT_B8G8R8A8_UNORM, Kind::Image, true);
 		copyToTexture(mImage, image.getPixels(), VkDeviceSize(image.getWidth()) * image.getHeight() * 4);
 		if (remade)
+		{
+			submitAndWait();
+			updateDescriptors();
+		}
+	}
+
+	void VulkanBackend::setGameTexture(const Texture* texture)
+	{
+		mGameTexture = texture;
+		const VkImageView view = (nullptr != texture) ? texture->mView : VK_NULL_HANDLE;
+		if (VK_NULL_HANDLE != mDevice && view != mGameView)
 		{
 			submitAndWait();
 			updateDescriptors();
@@ -1015,7 +1035,7 @@ namespace hanahanu::platform::gpu
 		mVk.vkCmdBeginRenderPass(commands, &passInfo, VK_SUBPASS_CONTENTS_INLINE);
 		mInPresentPass = true;
 
-		const Texture& source = mImage;
+		const Texture& source = (nullptr != mGameTexture) ? *mGameTexture : mImage;
 		if (VK_NULL_HANDLE != source.mImage && source.mLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
 		{
 			const Rect rect = computeGameRect(int(mExtent.width), int(mExtent.height), source.mWidth, source.mHeight, presentation);
@@ -1026,7 +1046,7 @@ namespace hanahanu::platform::gpu
 			mVk.vkCmdSetViewport(commands, 0, 1, &viewport);
 			mVk.vkCmdSetScissor(commands, 0, 1, &scissor);
 			const bool overlay = mOverlayOn;		// (sampled by uv: also over a larger image)
-			const VkDescriptorSet set = mPresentSets[(presentation.mFilter == FilterMode::Nearest) ? 0 : 1];
+			const VkDescriptorSet set = mPresentSets[(nullptr != mGameTexture) ? 1 : 0][(presentation.mFilter == FilterMode::Nearest) ? 0 : 1];
 			PresentParameters parameters { { float(source.mWidth), float(source.mHeight) }, (presentation.mFilter == FilterMode::PixelArt) ? 1 : 0, overlay ? 1 : 0,
 				int32(presentation.mShader), {} };
 			mVk.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, mPresentPipeline);

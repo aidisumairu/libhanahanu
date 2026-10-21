@@ -1,5 +1,7 @@
 /*
-*	The OpenGL backend (OpenGL 3.3 core; OpenGL ES 3.0 on Android), through our own declarations (GlFunctions.h): the
+*	The OpenGL backends (OpenGL 3.3 core; OpenGL ES 3.0 on Android), opengl and opengl-software: the same backend, an
+*	engine's extension (its GPU drawing) only on opengl (the engine's factory decides by the type). Through our own
+*	declarations (GlFunctions.h): the
 *	game's image uploaded as a texture and drawn with our shader (the presentation's scaling and aspect, the filters, the
 *	screen shaders of shaders/present_rules.glsl), an overlay over it at its size.
 *	The dev UI through ImGui's OpenGL 3 backend; the dev panels' textures as GL textures.
@@ -20,9 +22,10 @@ namespace hanahanu::platform::gpu
 	class OpenGlBackend : public GpuBackend
 	{
 	public:
+		explicit OpenGlBackend(BackendType type) : mType(type) {}
 		~OpenGlBackend() override		{ destroy(); }
 
-		BackendType getType() const override		{ return BackendType::OpenGl; }
+		BackendType getType() const override		{ return mType; }
 		std::string getDescription() const override		{ return mDescription; }
 
 		void prepareWindow() override;
@@ -41,6 +44,7 @@ namespace hanahanu::platform::gpu
 		GlFunctions& getGl()							{ return mGl; }
 		bool isEs() const								{ return mEs; }
 		void setGameTexture(GLuint texture, int width, int height);
+		void startTiming();						// at the pass's first GPU work (the GPU time per present)
 		void uploadOverlay(const Framebuffer* overlay) override;
 		double getGpuMs() const override				{ return mGpuMs; }
 
@@ -55,11 +59,11 @@ namespace hanahanu::platform::gpu
 
 	private:
 		GLuint makeTexture(int width, int height, GLenum filter, bool alpha);
-		void startTiming();					// at the pass's first GPU work
 		void endTiming();					// at present; then the finished queries read
 		bool buildProgram(std::string* outError);
 
 	private:
+		BackendType mType;
 		SDL_Window* mWindow = nullptr;
 		void* mContext = nullptr;				// SDL_GLContext
 		GlFunctions mGl;

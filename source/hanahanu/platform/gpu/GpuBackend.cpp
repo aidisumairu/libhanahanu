@@ -5,6 +5,7 @@
 #include "hanahanu/platform/gpu/GpuBackend.h"
 #include "hanahanu/platform/Window.h"
 #include "hanahanu/platform/gpu/OpenGlBackend.h"
+#include "hanahanu/platform/gpu/SoftwareBackend.h"
 #include "hanahanu/platform/gpu/VulkanBackend.h"
 
 #include <SDL3/SDL.h>
@@ -19,7 +20,7 @@ namespace hanahanu::platform::gpu
 
 	namespace
 	{
-		const char* const BACKEND_NAMES[BACKEND_COUNT] = { "opengl", "vulkan" };
+		const char* const BACKEND_NAMES[BACKEND_COUNT] = { "software", "opengl-software", "opengl", "vulkan" };
 		std::atomic<uint32> gGeneration = 1;
 	}
 
@@ -40,6 +41,7 @@ namespace hanahanu::platform::gpu
 	{
 		switch (type)
 		{
+			case BackendType::OpenGlSoftware:
 			case BackendType::OpenGl:		return SDL_WINDOW_OPENGL;
 			case BackendType::Vulkan:		return SDL_WINDOW_VULKAN;
 			default:						return 0;
@@ -51,6 +53,8 @@ namespace hanahanu::platform::gpu
 		switch (type)
 		{
 			case BackendType::Vulkan:			return BackendType::OpenGl;
+			case BackendType::OpenGl:			return BackendType::OpenGlSoftware;
+			case BackendType::OpenGlSoftware:	return BackendType::Software;
 			default:							return std::nullopt;
 		}
 	}
@@ -101,7 +105,9 @@ namespace hanahanu::platform::gpu
 	{
 		switch (type)
 		{
-			case BackendType::OpenGl:			return std::make_unique<OpenGlBackend>();
+			case BackendType::Software:			return std::make_unique<SoftwareBackend>();
+			case BackendType::OpenGlSoftware:	return std::make_unique<OpenGlBackend>(BackendType::OpenGlSoftware);
+			case BackendType::OpenGl:			return std::make_unique<OpenGlBackend>(BackendType::OpenGl);
 			case BackendType::Vulkan:			return std::make_unique<VulkanBackend>();
 			default:							return nullptr;
 		}

@@ -9,8 +9,8 @@ git submodule. MIT; by aidisumairu.
 | Library | Contents |
 |---|---|
 | `hanahanu::core` | Integer types (global), logging, asserts, JSON, files, SHA-1, PNG images, the framebuffer, state archives. The C++ standard library only. |
-| `hanahanu::platform` | Everything that talks to SDL3: start-up and paths, the window and its presentation (scaling, aspect, filters, screen shaders), input (raw keys, mouse, gamepads), audio output, file and folder dialogs; the graphics backends (`gpu/`: OpenGL 3.3 / OpenGL ES 3.0 and Vulkan 1.1) that present the game's image and draw the dev UI. |
-| `hanahanu::dev` | The dev mode's shell: Dear ImGui windows over the game (performance, log, time control); each engine adds its own viewers. |
+| `hanahanu::platform` | Everything that talks to SDL3: start-up and paths, the window and its presentation (scaling, aspect, filters, screen shaders), input (raw keys, mouse, gamepads), audio output, file and folder dialogs; the graphics backends (`gpu/`: software (SDL_Renderer), opengl-software and opengl (OpenGL 3.3 / OpenGL ES 3.0), vulkan (Vulkan 1.1); falling back in that order from vulkan) that present the game's image and draw the dev UI. |
+| `hanahanu::dev` | The dev mode's shell: Dear ImGui windows over the game (performance, log, time control, input, display); each engine adds its own lines to them (`DevContext::mDrawOverlay` / `mDrawPerformance` / `mDrawInput` / `mDrawDisplay`) and its own panels (`addPanel`, `isPanelShown`). |
 
 ## What stays in the engines
 
@@ -22,12 +22,16 @@ their renderers (Hanuka's frame description and software backends, Hanatoka's 3D
 
 A backend presents an image; an engine that draws its own way (on the GPU) adds an **extension** to each backend:
 
-- `gpu::BackendExtension`: the engine's object on a backend. `Window::setExtensionFactory` makes one for every backend
-  that starts (and at once for the current one); the backend destroys it first in its `destroy()`, while its device is
-  still there. `GpuBackend::getExtension` finds it.
+- `gpu::BackendExtension`: the engine's object on a backend. `Window::setExtensionFactory` asks for one on every
+  backend that starts (and at once for the current one); the factory decides by the backend's type (null: none, e.g.
+  for software and opengl-software, which present the engine's own image). The backend destroys it first in its
+  `destroy()`, while its device is still there. `GpuBackend::getExtension` finds it.
 - The extension reaches the device through the concrete backend: `OpenGlBackend::getGl` (the context's functions),
-  `isEs`, and `setGameTexture` (a texture of its own presented as the game's image instead of the uploaded one).
-  Vulkan's accessors come when an engine's renderer needs them.
+  `isEs`, `startTiming` (its GPU work counted in the GPU time) and `setGameTexture` (a texture of its own presented as
+  the game's image instead of the uploaded one); `VulkanBackend`'s "For an engine's extension" part: the functions and
+  device, textures (`ensureTexture`, `copyToTexture`, ...), buffers, the pass's command buffer (`beginRecording`,
+  `submitAndWait`, `barrier`), `createShaderModule` / `createQuadPipeline`, and `setGameTexture`. Hanuka's frame
+  renderer uses both (Hanatoka's 3D renderer the OpenGL one).
 - Textures an engine made on a backend are gone with it: `gpu::getGeneration` changes.
 
 ## Dependencies

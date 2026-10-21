@@ -160,6 +160,12 @@ namespace hanahanu::dev
 		mPanels.push_back(Panel { std::move(name), std::move(drawContents), open });
 	}
 
+	bool DevMode::isPanelShown(std::string_view name) const
+	{
+		return mInitialized && mShowWindows
+			&& std::any_of(mPanels.begin(), mPanels.end(), [name](const Panel& panel) { return panel.mOpen && panel.mName == name; });
+	}
+
 	void DevMode::openWindows(const std::string& names)
 	{
 		size_t start = 0;
@@ -275,6 +281,8 @@ namespace hanahanu::dev
 				ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "PAUSED (F9)");
 			else if (mTime.getSpeed() != 1.0)
 				ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "speed x%.2f", mTime.getSpeed());
+			if (mContext.mDrawOverlay)
+				mContext.mDrawOverlay();
 		}
 		ImGui::End();
 	}
@@ -413,6 +421,8 @@ namespace hanahanu::dev
 		ImGui::NewLine();
 		ImGui::TextDisabled("Hold Tab: x4, hold Backspace: x0.25");
 		ImGui::Text("Frame %llu", static_cast<unsigned long long>(mFrameNumber));
+		if (mContext.mDrawPerformance)
+			mContext.mDrawPerformance();
 		ImGui::End();
 	}
 
@@ -450,6 +460,11 @@ namespace hanahanu::dev
 					pad.mAxes[0], pad.mAxes[1], pad.mAxes[2], pad.mAxes[3]);
 			}
 		}
+		if (mContext.mDrawInput)
+		{
+			ImGui::Separator();
+			mContext.mDrawInput();
+		}
 		ImGui::End();
 	}
 
@@ -464,7 +479,7 @@ namespace hanahanu::dev
 
 		// The graphics backend: switched between two frames by the Application
 		int backend = static_cast<int>(window.getBackendType());
-		if (ImGui::Combo("Renderer", &backend, "opengl\0vulkan\0") && mContext.mOnRendererRequested)
+		if (ImGui::Combo("Renderer", &backend, "software\0opengl-software\0opengl\0vulkan\0") && mContext.mOnRendererRequested)
 			mContext.mOnRendererRequested(static_cast<platform::gpu::BackendType>(backend));
 		ImGui::TextWrapped("%s", window.getBackendDescription().c_str());
 		ImGui::Separator();
@@ -479,6 +494,8 @@ namespace hanahanu::dev
 		changed |= ImGui::Combo("Aspect", &aspect, "Square pixels\0TV 4:3\0NTSC pixel aspect\0");
 		changed |= ImGui::Combo("Filter", &filter, "Pixel art\0Nearest\0Linear\0");
 		changed |= ImGui::Combo("Screen shader", &shader, "None\0Scanlines\0CRT\0Scale2x\0");
+		if (shader != 0 && window.getBackendType() == platform::gpu::BackendType::Software)
+			ImGui::TextDisabled("(not on the software renderer)");
 		if (changed)
 		{
 			presentation.mScaling = static_cast<platform::ScalingMode>(scaling);
@@ -500,6 +517,8 @@ namespace hanahanu::dev
 				mContext.mOnDisplayChanged();
 		}
 		ImGui::Text("Display %.3f Hz", window.getDisplayRefreshRate());
+		if (mContext.mDrawDisplay)
+			mContext.mDrawDisplay();
 		ImGui::End();
 	}
 

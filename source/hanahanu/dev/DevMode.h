@@ -26,6 +26,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 union SDL_Event;
@@ -60,6 +61,11 @@ namespace hanahanu::dev
 		platform::AudioOutput* mAudio = nullptr;		// null without audio
 		std::function<void()> mOnDisplayChanged;		// V-Sync changed
 		std::function<void(platform::gpu::BackendType)> mOnRendererRequested;	// the Display panel's renderer choice
+		// The engine's own lines at the end of these windows (ImGui calls; Hanuka: its frame pacer, its pads)
+		std::function<void()> mDrawOverlay;
+		std::function<void()> mDrawPerformance;
+		std::function<void()> mDrawInput;
+		std::function<void()> mDrawDisplay;
 	};
 
 	class DevMode
@@ -83,6 +89,7 @@ namespace hanahanu::dev
 
 		// Game panels: a window per panel, listed in the "Game" menu
 		void addPanel(std::string name, std::function<void()> drawContents);
+		bool isPanelShown(std::string_view name) const;		// open, with the dev windows shown
 
 		// Opens dev windows and game panels by name ("Performance,Log"; -devopen=); panels registered
 		// later open when they appear

@@ -1,5 +1,5 @@
 /*
-*	The game window: the SDL window and its graphics backend (gpu/GpuBackend.h: opengl, vulkan), which
+*	The game window: the SDL window and its graphics backend (gpu/GpuBackend.h: software, opengl-software, opengl, vulkan), which
 *	presents the framebuffer scaled to the window, V-Sync, fullscreen; the dev UI's ImGui renderer through the backend.
 *
 *	Scaling: Fit (largest size that fits, keeping the aspect), Integer (whole multiples of the vertical size), Stretch
@@ -7,7 +7,7 @@
 *	(32:35 for H40, 8:7 for H32). Filter: PixelArt (sharp edges with even pixel sizes at any scale), Nearest, Linear.
 *	Screen shader (the GPU backends; gpu/shaders/present_rules.glsl): Scanlines, CRT (beams, aperture grille), Scale2x.
 *
-*	Backends: the one asked for, else the next of the fallback chain (vulkan -> opengl;
+*	Backends: the one asked for, else the next of the fallback chain (vulkan -> opengl -> opengl-software -> software;
 *	logged). setBackend() switches at run time; the SDL window is recreated when the backend needs other window flags
 *	(SDL_WINDOW_OPENGL / SDL_WINDOW_VULKAN), at its place and size; the caller uploads its image again.
 */

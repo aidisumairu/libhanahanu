@@ -104,7 +104,7 @@ void main()
 		SDL_GLContext context = SDL_GL_CreateContext(window);
 		if (nullptr == context)
 		{
-			HANAHANU_LOG_WARNING("{} backend: can't create the OpenGL{} context: {}", getBackendName(BackendType::OpenGl), mEs ? " ES 3.0" : " 3.3", SDL_GetError());
+			HANAHANU_LOG_WARNING("{} backend: can't create the OpenGL{} context: {}", getBackendName(mType), mEs ? " ES 3.0" : " 3.3", SDL_GetError());
 			return false;
 		}
 		mContext = context;
@@ -112,7 +112,7 @@ void main()
 		std::string error;
 		if (!mGl.load(&error) || !buildProgram(&error))
 		{
-			HANAHANU_LOG_WARNING("{} backend: {}", getBackendName(BackendType::OpenGl), error);
+			HANAHANU_LOG_WARNING("{} backend: {}", getBackendName(mType), error);
 			destroy();
 			return false;
 		}

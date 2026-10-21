@@ -1,5 +1,6 @@
 #	hanahanu::platform: everything that talks to SDL3: start-up, paths, window and
-#	presentation, input, audio output, the file and folder dialogs; the graphics backends (gpu/: opengl, vulkan), on
+#	presentation, input, audio output, the file and folder dialogs; the graphics backends (gpu/: software,
+#	opengl-software, opengl, vulkan), on
 #	which an engine adds its own drawing (gpu::BackendExtension).
 
 add_library(hanahanu_platform STATIC
@@ -22,6 +23,8 @@ add_library(hanahanu_platform STATIC
 	gpu/GpuBackend.h
 	gpu/OpenGlBackend.cpp
 	gpu/OpenGlBackend.h
+	gpu/SoftwareBackend.cpp
+	gpu/SoftwareBackend.h
 	gpu/VulkanBackend.cpp
 	gpu/VulkanBackend.h
 	gpu/VulkanFunctions.cpp

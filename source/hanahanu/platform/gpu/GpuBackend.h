@@ -2,13 +2,17 @@
 *	The graphics backends: what presents the game's image in the window, draws the dev
 *	UI (Dear ImGui's renderer backend for it) and makes the dev panels' textures.
 *
+*	  software          the engine's image presented with SDL_Renderer (works without GPU drivers)
+*	  opengl-software   the engine's image presented with OpenGL 3.3 core / GLES 3.0 (no engine drawing on the GPU)
 *	  opengl            OpenGL 3.3 core / GLES 3.0
 *	  vulkan            Vulkan 1.1
 *
-*	The Window owns the SDL window and one backend; vulkan falls back to opengl if it can't start (Window::create,
-*	setBackend). An engine draws its own way on a backend through an extension (BackendExtension: Hanatoka's 3D
-*	renderer, Hanuka's frame renderer), which the window makes for each backend that starts (Window::setExtensionFactory)
-*	and which reaches the backend's device through the concrete backend (e.g. OpenGlBackend::getGl, setGameTexture).
+*	The Window owns the SDL window and one backend; a backend that can't start falls back along vulkan -> opengl ->
+*	opengl-software -> software (Window::create, setBackend). An engine draws its own way on a backend through an
+*	extension (BackendExtension: Hanatoka's 3D renderer, Hanuka's frame renderer), which the window asks for on each
+*	backend that starts (Window::setExtensionFactory; the factory decides by the backend's type, so the software ones get
+*	none) and which reaches the backend's device through the concrete backend (e.g. OpenGlBackend::getGl,
+*	setGameTexture; VulkanBackend's "For an engine's extension" part).
 */
 
 #pragma once
@@ -36,13 +40,13 @@ namespace hanahanu::platform
 namespace hanahanu::platform::gpu
 {
 
-	enum class BackendType : uint8 { OpenGl, Vulkan };
-	inline constexpr int BACKEND_COUNT = 2;
+	enum class BackendType : uint8 { Software, OpenGlSoftware, OpenGl, Vulkan };
+	inline constexpr int BACKEND_COUNT = 4;
 
-	const char* getBackendName(BackendType type);			// "opengl", "vulkan"
+	const char* getBackendName(BackendType type);			// "software", "opengl-software", "opengl", "vulkan"
 	std::optional<BackendType> findBackend(std::string_view name);
 	uint64 getWindowFlags(BackendType type);				// SDL_WINDOW_OPENGL / SDL_WINDOW_VULKAN / 0
-	std::optional<BackendType> getFallback(BackendType type);	// the next one to try, none after opengl
+	std::optional<BackendType> getFallback(BackendType type);	// the next one to try, none after software
 
 	// Where the game's image goes in an output of that size (the presentation's scaling and aspect), in pixels from the
 	// top-left corner

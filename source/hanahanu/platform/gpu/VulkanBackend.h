@@ -2,7 +2,8 @@
 *	The "vulkan" backend (Vulkan 1.1): the same design as the opengl backend. The game's image presented by the present
 *	pass (shaders/vulkan_present.frag: scaling, aspect, the filters, the overlay) into the swapchain image, the dev UI
 *	over it (ImGui's Vulkan backend). The API loaded at run time (VulkanFunctions.h); the SPIR-V committed
-*	(shaders/spirv/, cmake/HanahanuVulkan.cmake).
+*	(shaders/spirv/, cmake/HanahanuVulkan.cmake). An engine's extension draws with the device through the "For an
+*	engine's extension" part (its image presented instead of the uploaded one: setGameTexture).
 *
 *	Frames: two in flight, each with its command buffer (begun at the first upload or draw of a pass, submitted by
 *	present()), its staging buffer and its fence; uploads during the present pass (the dev panels' images, made while
@@ -53,7 +54,10 @@ namespace hanahanu::platform::gpu
 		bool updateTexture(uint64 texture, const Framebuffer& image) override;
 		void destroyTexture(uint64 texture) override;
 
-	private:
+	public:
+		// For an engine's extension (its own drawing on this device, e.g. Hanuka's frame renderer): its images, buffers,
+		// pipelines and passes made with these, recorded into the pass's command buffer before drawGame; outside the
+		// present pass (isInPresentPass). An extension's image presented as the game's image: setGameTexture.
 		struct Texture
 		{
 			VkImage mImage = VK_NULL_HANDLE;
@@ -73,6 +77,33 @@ namespace hanahanu::platform::gpu
 			VkDeviceSize mSize = 0;
 		};
 
+		// Texture uses: what the image is made for (format, alpha; Output: a colour attachment too)
+		enum class Kind : uint8 { Image, ImageWithAlpha, Data, Output };
+
+		VulkanFunctions& getVk()						{ return mVk; }
+		VkDevice getDevice() const						{ return mDevice; }
+		VkSampler getNearestSampler() const				{ return mNearest; }
+		bool isInPresentPass() const					{ return mInPresentPass; }
+		VkShaderModule createShaderModule(const uint32_t* code, size_t size);
+		// A triangle strip over the viewport (4 vertices, the quad vertex shader: uv 0..1), no blending; viewport and
+		// scissor dynamic
+		bool createQuadPipeline(VkShaderModule fragment, VkPipelineLayout layout, VkRenderPass pass, VkPipeline& pipeline);
+		bool createTexture(Texture& texture, int width, int height, VkFormat format, Kind kind);
+		void destroyTexture(Texture& texture);
+		// Makes `texture` at least / exactly that size (after waiting for the device); true if it was re-made
+		bool ensureTexture(Texture& texture, int width, int height, VkFormat format, Kind kind, bool exact);
+		bool copyToTexture(Texture& texture, const void* pixels, VkDeviceSize size);
+		bool createBuffer(Buffer& buffer, VkDeviceSize size, VkBufferUsageFlags usage);
+		void destroyBuffer(Buffer& buffer);
+		VkCommandBuffer beginRecording();							// the pass's command buffer
+		void submitAndWait();										// the recording so far, done (no swapchain image)
+		void barrier(VkCommandBuffer commands, Texture& texture, VkImageLayout layout);
+		// `texture` (in its read layout) presented instead of the uploaded image, uploads ignored meanwhile; null: the
+		// uploaded image again. Called after each drawing: a new image view is named in the present sets then (after
+		// waiting for the device). The extension keeps the texture alive until it calls setGameTexture(nullptr).
+		void setGameTexture(const Texture* texture);
+
+	private:
 		struct Slot
 		{
 			VkCommandBuffer mCommands = VK_NULL_HANDLE;
@@ -83,33 +114,20 @@ namespace hanahanu::platform::gpu
 			VkDeviceSize mStagingUsed = 0;
 		};
 
-		// Texture uses: what the image is made for (format, alpha)
-		enum class Kind : uint8 { Image, ImageWithAlpha, Data, Output };
-
 	private:
 		bool createDevice(std::string* outError);
 		bool createSwapchain(std::string* outError);
 		void destroySwapchain();
 		bool createPipelines(std::string* outError);
-		bool createTexture(Texture& texture, int width, int height, VkFormat format, Kind kind);
-		void destroyTexture(Texture& texture);
-		bool createBuffer(Buffer& buffer, VkDeviceSize size, VkBufferUsageFlags usage);
-		void destroyBuffer(Buffer& buffer);
 		uint32 findMemoryType(uint32 typeBits, VkMemoryPropertyFlags properties) const;
 
 		// The pass's recording
-		VkCommandBuffer beginRecording();
 		VkCommandBuffer transferCommands();							// the recording, or its uploads during the present pass
 		// The slot's recording (its uploads first) submitted: with the acquired image's semaphores when `present`
 		void submitSlot(bool present);
-		void submitAndWait();										// the recording so far, done (no swapchain image)
 		// Into this slot's staging buffer; UINT64_MAX if it's full during the present pass (the upload skipped)
 		VkDeviceSize stage(const void* data, VkDeviceSize size);
-		bool copyToTexture(Texture& texture, const void* pixels, VkDeviceSize size);
-		// Makes `texture` at least / exactly that size (after waiting for the device); true if it was re-made
-		bool ensureTexture(Texture& texture, int width, int height, VkFormat format, Kind kind, bool exact);
 		void updateDescriptors();
-		void barrier(VkCommandBuffer commands, Texture& texture, VkImageLayout layout);
 
 	private:
 		VulkanFunctions mVk;
@@ -158,12 +176,14 @@ namespace hanahanu::platform::gpu
 		VkPipelineLayout mPresentLayout = VK_NULL_HANDLE;
 		VkPipeline mPresentPipeline = VK_NULL_HANDLE;
 		VkDescriptorPool mDescriptorPool = VK_NULL_HANDLE;
-		VkDescriptorSet mPresentSets[2] = {};			// [linear (1) or nearest (0)]
+		VkDescriptorSet mPresentSets[2][2] = {};		// [extension's texture (1) or image (0)][linear (1) or nearest (0)]
 
 		// Images
 		Texture mImage;								// the game's image
 		Texture mOverlay;
 		Texture mDummy;								// 1x1, where an image is missing
+		const Texture* mGameTexture = nullptr;		// setGameTexture's (not owned)
+		VkImageView mGameView = VK_NULL_HANDLE;		// the one named in the present sets
 		bool mOverlayOn = false;
 		Buffer mReadback;
 
