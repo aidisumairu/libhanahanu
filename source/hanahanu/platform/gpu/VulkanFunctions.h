@@ -24,6 +24,7 @@ namespace hanahanu::platform::gpu
 		X(vkGetPhysicalDeviceProperties) \
 		X(vkGetPhysicalDeviceQueueFamilyProperties) \
 		X(vkGetPhysicalDeviceMemoryProperties) \
+		X(vkGetPhysicalDeviceFormatProperties) \
 		X(vkEnumerateDeviceExtensionProperties) \
 		X(vkGetPhysicalDeviceSurfaceSupportKHR) \
 		X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) \
@@ -74,6 +75,7 @@ namespace hanahanu::platform::gpu
 		X(vkCreateDescriptorPool) \
 		X(vkDestroyDescriptorPool) \
 		X(vkAllocateDescriptorSets) \
+		X(vkResetDescriptorPool) \
 		X(vkUpdateDescriptorSets) \
 		X(vkCreateCommandPool) \
 		X(vkDestroyCommandPool) \
@@ -95,6 +97,11 @@ namespace hanahanu::platform::gpu
 		X(vkCmdSetViewport) \
 		X(vkCmdSetScissor) \
 		X(vkCmdDraw) \
+		X(vkCmdDrawIndexed) \
+		X(vkCmdBindVertexBuffers) \
+		X(vkCmdBindIndexBuffer) \
+		X(vkCmdSetDepthBias) \
+		X(vkCmdClearAttachments) \
 		X(vkCmdPipelineBarrier) \
 		X(vkCmdCopyBufferToImage) \
 		X(vkCmdCopyImageToBuffer) \

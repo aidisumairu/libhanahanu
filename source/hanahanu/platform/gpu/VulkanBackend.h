@@ -82,6 +82,9 @@ namespace hanahanu::platform::gpu
 
 		VulkanFunctions& getVk()						{ return mVk; }
 		VkDevice getDevice() const						{ return mDevice; }
+		VkPhysicalDevice getPhysicalDevice() const		{ return mPhysicalDevice; }
+		// A memory type of `typeBits` with these properties; UINT32_MAX if none (an extension's own images and buffers)
+		uint32 findMemoryType(uint32 typeBits, VkMemoryPropertyFlags properties) const;
 		VkSampler getNearestSampler() const				{ return mNearest; }
 		bool isInPresentPass() const					{ return mInPresentPass; }
 		VkShaderModule createShaderModule(const uint32_t* code, size_t size);
@@ -119,7 +122,6 @@ namespace hanahanu::platform::gpu
 		bool createSwapchain(std::string* outError);
 		void destroySwapchain();
 		bool createPipelines(std::string* outError);
-		uint32 findMemoryType(uint32 typeBits, VkMemoryPropertyFlags properties) const;
 
 		// The pass's recording
 		VkCommandBuffer transferCommands();							// the recording, or its uploads during the present pass
