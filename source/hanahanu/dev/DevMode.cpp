@@ -370,10 +370,15 @@ namespace hanahanu::dev
 			if (mShowInput)			drawInputWindow();
 			if (mShowDisplay)		drawDisplayWindow();
 			if (mShowImGuiDemo)		ImGui::ShowDemoWindow(&mShowImGuiDemo);
-			for (Panel& panel : mPanels)
+			for (size_t i = 0; i < mPanels.size(); ++i)
 			{
+				Panel& panel = mPanels[i];
 				if (!panel.mOpen)
 					continue;
+				// First use: cascaded from the top left, so panels opened together don't hide each other
+				const float step = 32.0f * ImGui::GetStyle().FontScaleDpi;
+				const ImGuiViewport* viewport = ImGui::GetMainViewport();
+				ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + step * float(i + 1), viewport->WorkPos.y + step * float(i + 1)), ImGuiCond_FirstUseEver);
 				ImGui::SetNextWindowSize(ImVec2(520.0f * ImGui::GetStyle().FontScaleDpi, 480.0f * ImGui::GetStyle().FontScaleDpi), ImGuiCond_FirstUseEver);
 				if (ImGui::Begin(panel.mName.c_str(), &panel.mOpen))
 					panel.mDraw();
