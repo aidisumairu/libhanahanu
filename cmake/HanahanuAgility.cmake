@@ -1,5 +1,5 @@
 #	The DirectX 12 Agility SDK (docs/GRAPHICS_BACKENDS.md 5.1; user, 2026-10-23), retail, Windows only: the NuGet package
-#	Microsoft.Direct3D.D3D12 as the user added it, extracted, in microsoft.direct3d.d3d12.<version>/ at the repo's root.
+#	Microsoft.Direct3D.D3D12 as the user added it, extracted, in deps/microsoft.direct3d.d3d12.<version>/.
 #	Its license: Microsoft's (that folder's LICENSE.txt); the files it allows to be distributed: D3D12Core.dll,
 #	d3d12SDKLayers.dll, d3dconfig.exe.
 #
@@ -20,7 +20,7 @@ endif()
 
 set(HANAHANU_AGILITY_VERSION "1.619.6")
 set(HANAHANU_AGILITY_SDK_VERSION 619)		# the D3D12SDKVersion export: the package's minor version
-set(HANAHANU_AGILITY_DIR "${CMAKE_CURRENT_LIST_DIR}/../microsoft.direct3d.d3d12.${HANAHANU_AGILITY_VERSION}/build/native")
+set(HANAHANU_AGILITY_DIR "${CMAKE_CURRENT_LIST_DIR}/../deps/microsoft.direct3d.d3d12.${HANAHANU_AGILITY_VERSION}/build/native")
 cmake_path(NORMAL_PATH HANAHANU_AGILITY_DIR)
 set(HANAHANU_AGILITY_DIR "${HANAHANU_AGILITY_DIR}" CACHE INTERNAL "")		# (hanahanu_use_agility runs in other directories)
 if (NOT EXISTS "${HANAHANU_AGILITY_DIR}/include/d3d12.h")

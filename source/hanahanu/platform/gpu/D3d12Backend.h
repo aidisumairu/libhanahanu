@@ -1,8 +1,9 @@
 /*
 *	The "d3d12" backend (Direct3D 12; Windows 10 and later), following docs/GRAPHICS_BACKENDS.md 5: feature level 11_0 and
 *	Shader Model 6.0 the floor (its shaders DXIL 6.0, compiled at build time), the device's level, shader model, root
-*	signature version, binding tier and barriers queried into BackendCaps (logged); the inbox runtime (the Agility SDK:
-*	not yet, a dependency to decide). The same design as the vulkan backend. A flip-model swap chain on the window's HWND
+*	signature version, binding tier and barriers queried into BackendCaps (logged); the Agility SDK's runtime where the
+*	executable ships it, else the inbox one. Memory through D3D12MA (docs/GRAPHICS_BACKENDS.md 2.4, 5.4: placed resources
+*	in its heaps, committed ones where it judges better). The same design as the vulkan backend. A flip-model swap chain on the window's HWND
 *	(tearing without V-Sync where allowed, a frame-latency waitable object); the game's image uploaded to a texture (B8G8R8A8, alpha forced
 *	to one by the view) and drawn with the presentation shader (D3dCommon.h, shaders/present_rules.hlsl; its constants as
 *	root constants, its two textures as a descriptor table, its samplers static), the overlay over it; the dev UI through
@@ -21,6 +22,7 @@
 
 #include "hanahanu/platform/gpu/GpuBackend.h"
 
+#include <D3D12MemAlloc.h>
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
 #include <dxgi1_4.h>
@@ -70,6 +72,10 @@ namespace hanahanu::platform::gpu
 
 		// For an engine's extension
 		ID3D12Device* getDevice() const					{ return mDevice.Get(); }
+		// A buffer or texture in a heap of that type, through D3D12MA (the allocation owns the resource: release it, or
+		// releaseLater it, instead of the resource)
+		HRESULT createResource(D3D12_HEAP_TYPE heap, const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES state,
+			const D3D12_CLEAR_VALUE* clear, Microsoft::WRL::ComPtr<D3D12MA::Allocation>& allocation);
 		ID3D12CommandQueue* getQueue() const			{ return mQueue.Get(); }
 		ID3D12GraphicsCommandList* getCommandList();	// open until present(); null if the backend isn't running
 		void setGameTexture(ID3D12Resource* texture, int width, int height);	// null: the uploaded image again
@@ -83,15 +89,17 @@ namespace hanahanu::platform::gpu
 	private:
 		struct Texture
 		{
-			Microsoft::WRL::ComPtr<ID3D12Resource> mResource;
+			Microsoft::WRL::ComPtr<D3D12MA::Allocation> mAllocation;
 			D3D12_RESOURCE_STATES mState = D3D12_RESOURCE_STATE_COMMON;
 			int mWidth = 0;
 			int mHeight = 0;
+
+			ID3D12Resource* resource() const	{ return (nullptr != mAllocation) ? mAllocation->GetResource() : nullptr; }
 		};
 		struct Frame
 		{
 			Microsoft::WRL::ComPtr<ID3D12CommandAllocator> mAllocator;
-			Microsoft::WRL::ComPtr<ID3D12Resource> mUpload;
+			Microsoft::WRL::ComPtr<D3D12MA::Allocation> mUpload;
 			uint8* mUploadMapped = nullptr;
 			uint64 mUploadSize = 0;
 			uint64 mUploadUsed = 0;
@@ -123,6 +131,7 @@ namespace hanahanu::platform::gpu
 		UINT mSwapFlags = 0;					// the swap chain's (ResizeBuffers takes them again)
 		void* mFrameLatency = nullptr;			// HANDLE: the swap chain's frame-latency waitable object
 		Microsoft::WRL::ComPtr<ID3D12Device> mDevice;
+		Microsoft::WRL::ComPtr<D3D12MA::Allocator> mAllocator;		// (released after every allocation, the extension's too)
 		Microsoft::WRL::ComPtr<ID3D12InfoQueue> mInfoQueue;		// the debug layer's messages (HANAHANU_D3D_DEBUG)
 		Microsoft::WRL::ComPtr<ID3D12CommandQueue> mQueue;
 		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> mList;
@@ -171,7 +180,7 @@ namespace hanahanu::platform::gpu
 
 		// GPU time: two timestamps per frame, resolved into a readback buffer, read when the frame is done
 		Microsoft::WRL::ComPtr<ID3D12QueryHeap> mQueries;
-		Microsoft::WRL::ComPtr<ID3D12Resource> mQueryReadback;
+		Microsoft::WRL::ComPtr<D3D12MA::Allocation> mQueryReadback;
 		uint64 mTimestampFrequency = 0;
 		double mGpuMs = -1.0;
 		double mWaitMs = 0.0;					// this present's waits so far

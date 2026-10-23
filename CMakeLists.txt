@@ -28,6 +28,7 @@ include(HanahanuSDL3)
 include(HanahanuVulkan)
 include(HanahanuHlsl)
 include(HanahanuAgility)
+include(HanahanuD3d12Ma)
 include(HanahanuImGui)
 
 add_subdirectory(source/hanahanu)

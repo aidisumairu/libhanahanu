@@ -40,13 +40,6 @@ namespace hanahanu::platform::gpu
 		constexpr uint32 VIEW_IMAGE = 0, VIEW_OVERLAY = 1, VIEW_GAME = 2, VIEW_NONE = 3, VIEW_COUNT = 4;
 		constexpr uint32 PRESENT_DESCRIPTORS = 2 * D3d12Backend::FRAME_COUNT;		// the per-frame pairs
 
-		D3D12_HEAP_PROPERTIES heapProperties(D3D12_HEAP_TYPE type)
-		{
-			D3D12_HEAP_PROPERTIES properties = {};
-			properties.Type = type;
-			return properties;
-		}
-
 		D3D12_RESOURCE_DESC bufferDesc(uint64 size)
 		{
 			D3D12_RESOURCE_DESC desc = {};
@@ -108,6 +101,13 @@ namespace hanahanu::platform::gpu
 		}
 		ComPtr<IDXGIAdapter1> adapter;
 		mFactory->EnumAdapterByLuid(mDevice->GetAdapterLuid(), IID_PPV_ARGS(&adapter));
+		// The memory allocator (docs/GRAPHICS_BACKENDS.md 2.4): one thread records, and every texel is written before it's read
+		D3D12MA::ALLOCATOR_DESC allocator = {};
+		allocator.Flags = D3D12MA::ALLOCATOR_FLAG_SINGLETHREADED | D3D12MA::ALLOCATOR_FLAG_DEFAULT_POOLS_NOT_ZEROED;
+		allocator.pDevice = mDevice.Get();
+		allocator.pAdapter = adapter.Get();
+		if (FAILED(result = D3D12MA::CreateAllocator(&allocator, &mAllocator)))
+			return fail("can't create the memory allocator", result);
 
 		// The capabilities (docs/GRAPHICS_BACKENDS.md 2.1, 5.2, 5.3): the highest device interface, the feature level, the
 		// shader model (asked for the newest the headers know; the runtime lowers it), the root signature version, the
@@ -262,12 +262,9 @@ namespace hanahanu::platform::gpu
 
 		// GPU time (not every queue has timestamps: then not measured)
 		D3D12_QUERY_HEAP_DESC queries = { D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 2 * FRAME_COUNT, 0 };
-		const D3D12_HEAP_PROPERTIES readback = heapProperties(D3D12_HEAP_TYPE_READBACK);
-		const D3D12_RESOURCE_DESC readbackDesc = bufferDesc(16 * FRAME_COUNT);
 		if (FAILED(mQueue->GetTimestampFrequency(&mTimestampFrequency))
 			|| FAILED(mDevice->CreateQueryHeap(&queries, IID_PPV_ARGS(&mQueries)))
-			|| FAILED(mDevice->CreateCommittedResource(&readback, D3D12_HEAP_FLAG_NONE, &readbackDesc, D3D12_RESOURCE_STATE_COPY_DEST,
-				nullptr, IID_PPV_ARGS(&mQueryReadback))))
+			|| FAILED(createResource(D3D12_HEAP_TYPE_READBACK, bufferDesc(16 * FRAME_COUNT), D3D12_RESOURCE_STATE_COPY_DEST, nullptr, mQueryReadback)))
 		{
 			mQueries.Reset();
 			mQueryReadback.Reset();
@@ -330,6 +327,7 @@ namespace hanahanu::platform::gpu
 		mList.Reset();
 		mQueue.Reset();
 		mInfoQueue.Reset();
+		mAllocator.Reset();
 		mDevice.Reset();
 		mFactory.Reset();
 		mWindow = nullptr;
@@ -407,17 +405,26 @@ namespace hanahanu::platform::gpu
 			const size_t index = size_t(&frame - mFrames.data());
 			const D3D12_RANGE range = { index * 16, index * 16 + 16 };
 			void* mapped = nullptr;
-			if (SUCCEEDED(mQueryReadback->Map(0, &range, &mapped)))
+			if (SUCCEEDED(mQueryReadback->GetResource()->Map(0, &range, &mapped)))
 			{
 				uint64 times[2] = {};
 				std::memcpy(times, static_cast<const uint8*>(mapped) + range.Begin, sizeof(times));
 				const D3D12_RANGE written = { 0, 0 };
-				mQueryReadback->Unmap(0, &written);
+				mQueryReadback->GetResource()->Unmap(0, &written);
 				if (times[1] >= times[0])
 					mGpuMs = double(times[1] - times[0]) * 1000.0 / double(mTimestampFrequency);
 			}
 		}
 		frame.mTimed = false;
+	}
+
+	HRESULT D3d12Backend::createResource(D3D12_HEAP_TYPE heap, const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES state,
+		const D3D12_CLEAR_VALUE* clear, ComPtr<D3D12MA::Allocation>& allocation)
+	{
+		D3D12MA::ALLOCATION_DESC where = {};
+		where.HeapType = heap;
+		allocation.Reset();
+		return mAllocator->CreateResource(&where, &desc, state, clear, &allocation, IID_NULL, nullptr);
 	}
 
 	void D3d12Backend::releaseLater(ComPtr<IUnknown> object)
@@ -474,7 +481,7 @@ namespace hanahanu::platform::gpu
 
 	bool D3d12Backend::makeTexture(Texture& texture, int width, int height)
 	{
-		releaseLater(texture.mResource);		// (perhaps still read by a frame in flight)
+		releaseLater(texture.mAllocation);		// (perhaps still read by a frame in flight)
 		texture = {};
 		D3D12_RESOURCE_DESC desc = {};
 		desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -484,9 +491,7 @@ namespace hanahanu::platform::gpu
 		desc.MipLevels = 1;
 		desc.Format = FORMAT;
 		desc.SampleDesc.Count = 1;
-		const D3D12_HEAP_PROPERTIES heap = heapProperties(D3D12_HEAP_TYPE_DEFAULT);
-		if (FAILED(mDevice->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-			IID_PPV_ARGS(&texture.mResource))))
+		if (FAILED(createResource(D3D12_HEAP_TYPE_DEFAULT, desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, texture.mAllocation)))
 			return false;
 		texture.mState = D3D12_RESOURCE_STATE_COPY_DEST;
 		texture.mWidth = width;
@@ -509,7 +514,7 @@ namespace hanahanu::platform::gpu
 	{
 		if (texture.mState == state)
 			return;
-		transition(texture.mResource.Get(), texture.mState, state);
+		transition(texture.resource(), texture.mState, state);
 		texture.mState = state;
 	}
 
@@ -523,12 +528,10 @@ namespace hanahanu::platform::gpu
 		if (offset + size > frame.mUploadSize)
 		{
 			const uint64 capacity = std::max<uint64>({ size, frame.mUploadSize * 2, uint64(4) << 20 });
-			const D3D12_HEAP_PROPERTIES heap = heapProperties(D3D12_HEAP_TYPE_UPLOAD);
-			const D3D12_RESOURCE_DESC desc = bufferDesc(capacity);
-			ComPtr<ID3D12Resource> buffer;
+			ComPtr<D3D12MA::Allocation> buffer;
 			void* mapped = nullptr;
-			if (FAILED(mDevice->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-				IID_PPV_ARGS(&buffer))) || FAILED(buffer->Map(0, nullptr, &mapped)))
+			if (FAILED(createResource(D3D12_HEAP_TYPE_UPLOAD, bufferDesc(capacity), D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, buffer))
+				|| FAILED(buffer->GetResource()->Map(0, nullptr, &mapped)))
 				return;
 			releaseLater(frame.mUpload);		// (this frame's copies from it are still to run)
 			frame.mUpload = buffer;
@@ -542,12 +545,12 @@ namespace hanahanu::platform::gpu
 
 		transition(texture, D3D12_RESOURCE_STATE_COPY_DEST);
 		D3D12_TEXTURE_COPY_LOCATION source = {};
-		source.pResource = frame.mUpload.Get();
+		source.pResource = frame.mUpload->GetResource();
 		source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
 		source.PlacedFootprint.Offset = offset;
 		source.PlacedFootprint.Footprint = { FORMAT, UINT(image.getWidth()), UINT(image.getHeight()), 1, UINT(pitch) };
 		D3D12_TEXTURE_COPY_LOCATION destination = {};
-		destination.pResource = texture.mResource.Get();
+		destination.pResource = texture.resource();
 		destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
 		mList->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
 		transition(texture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -586,7 +589,7 @@ namespace hanahanu::platform::gpu
 				return;
 			D3D12_CPU_DESCRIPTOR_HANDLE view = mViewHeap->GetCPUDescriptorHandleForHeapStart();
 			view.ptr += SIZE_T(VIEW_IMAGE) * mViewSize;
-			createView(mImage.mResource.Get(), view, false);
+			createView(mImage.resource(), view, false);
 		}
 		copyToTexture(mImage, image);
 	}
@@ -602,7 +605,7 @@ namespace hanahanu::platform::gpu
 				return;
 			D3D12_CPU_DESCRIPTOR_HANDLE view = mViewHeap->GetCPUDescriptorHandleForHeapStart();
 			view.ptr += SIZE_T(VIEW_OVERLAY) * mViewSize;
-			createView(mOverlay.mResource.Get(), view, true);		// (0xAARRGGBB: its alpha kept)
+			createView(mOverlay.resource(), view, true);		// (0xAARRGGBB: its alpha kept)
 		}
 		copyToTexture(mOverlay, *overlay);
 		mOverlayOn = true;
@@ -640,7 +643,7 @@ namespace hanahanu::platform::gpu
 		const bool extension = (nullptr != mGameTexture);
 		const int sourceWidth = extension ? mGameWidth : mImage.mWidth;
 		const int sourceHeight = extension ? mGameHeight : mImage.mHeight;
-		if (!extension && nullptr == mImage.mResource)
+		if (!extension && nullptr == mImage.mAllocation)
 			return;
 
 		// This frame's pair: the image's view and the overlay's (or none)
@@ -682,7 +685,7 @@ namespace hanahanu::platform::gpu
 		if (nullptr != mQueries)
 		{
 			mList->EndQuery(mQueries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(mFrame) * 2 + 1);
-			mList->ResolveQueryData(mQueries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(mFrame) * 2, 2, mQueryReadback.Get(), UINT64(mFrame) * 16);
+			mList->ResolveQueryData(mQueries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(mFrame) * 2, 2, mQueryReadback->GetResource(), UINT64(mFrame) * 16);
 			frame.mTimed = true;
 		}
 		submit();
@@ -718,18 +721,15 @@ namespace hanahanu::platform::gpu
 		D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
 		UINT64 size = 0;
 		mDevice->GetCopyableFootprints(&desc, 0, 1, 0, &footprint, nullptr, nullptr, &size);
-		const D3D12_HEAP_PROPERTIES heap = heapProperties(D3D12_HEAP_TYPE_READBACK);
-		const D3D12_RESOURCE_DESC readbackDesc = bufferDesc(size);
-		ComPtr<ID3D12Resource> readback;
-		if (FAILED(mDevice->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &readbackDesc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-			IID_PPV_ARGS(&readback))))
+		ComPtr<D3D12MA::Allocation> readback;
+		if (FAILED(createResource(D3D12_HEAP_TYPE_READBACK, bufferDesc(size), D3D12_RESOURCE_STATE_COPY_DEST, nullptr, readback)))
 			return false;
 		transition(buffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
 		D3D12_TEXTURE_COPY_LOCATION source = {};
 		source.pResource = buffer;
 		source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
 		D3D12_TEXTURE_COPY_LOCATION destination = {};
-		destination.pResource = readback.Get();
+		destination.pResource = readback->GetResource();
 		destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
 		destination.PlacedFootprint = footprint;
 		mList->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
@@ -747,7 +747,7 @@ namespace hanahanu::platform::gpu
 
 		void* mapped = nullptr;
 		const D3D12_RANGE range = { 0, SIZE_T(size) };
-		if (FAILED(readback->Map(0, &range, &mapped)))
+		if (FAILED(readback->GetResource()->Map(0, &range, &mapped)))
 			return false;
 		image.resize(int(desc.Width), int(desc.Height));
 		for (int y = 0; y < int(desc.Height); ++y)
@@ -758,7 +758,7 @@ namespace hanahanu::platform::gpu
 				out[x] = row[x] & 0x00ffffffu;		// (B8G8R8A8: 0xAARRGGBB in a little-endian word)
 		}
 		const D3D12_RANGE written = { 0, 0 };
-		readback->Unmap(0, &written);
+		readback->GetResource()->Unmap(0, &written);
 		return true;
 	}
 
@@ -837,7 +837,7 @@ namespace hanahanu::platform::gpu
 			mFreeDescriptors.push_back(texture.mDescriptor);
 			return 0;
 		}
-		createView(texture.mTexture.mResource.Get(), cpuDescriptor(texture.mDescriptor), false);
+		createView(texture.mTexture.resource(), cpuDescriptor(texture.mDescriptor), false);
 		transition(texture.mTexture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);		// (readable before its first update)
 		const uint64 id = gpuDescriptor(texture.mDescriptor).ptr;
 		mDevTextures[id] = std::move(texture);
@@ -860,7 +860,7 @@ namespace hanahanu::platform::gpu
 		if (found == mDevTextures.end())
 			return;
 		// Perhaps still read by a frame in flight (or this pass's dev UI): freed when this frame is done
-		releaseLater(found->second.mTexture.mResource);
+		releaseLater(found->second.mTexture.mAllocation);
 		mFrames[size_t(mFrame)].mRetiredDescriptors.push_back(found->second.mDescriptor);
 		mDevTextures.erase(found);
 	}
