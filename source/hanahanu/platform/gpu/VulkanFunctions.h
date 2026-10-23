@@ -70,6 +70,9 @@ namespace hanahanu::platform::gpu
 		X(vkDestroyPipelineLayout) \
 		X(vkCreateGraphicsPipelines) \
 		X(vkDestroyPipeline) \
+		X(vkCreatePipelineCache) \
+		X(vkGetPipelineCacheData) \
+		X(vkDestroyPipelineCache) \
 		X(vkCreateDescriptorSetLayout) \
 		X(vkDestroyDescriptorSetLayout) \
 		X(vkCreateDescriptorPool) \
