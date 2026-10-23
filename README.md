@@ -33,17 +33,33 @@ A backend presents an image; an engine that draws its own way (on the GPU) adds 
   `submitAndWait`, `barrier`), `createShaderModule` / `createQuadPipeline`, and `setGameTexture`. Hanuka's frame
   renderer uses both (Hanatoka's 3D renderer the OpenGL and Vulkan ones). `D3d11Backend`: `getDevice`, `getContext`,
   `startTiming`, `setGameTexture` (a shader resource view); `D3d12Backend`: `getDevice`, `getQueue`, `getCommandList`
-  (open until `present`), `releaseLater` (freed when the frame is done), `waitForGpu`, `setGameTexture`.
+  (open until `present`), `releaseLater` (freed when the frame is done), `waitForGpu`, `getFrameSlot` / `getFrameNumber` (when an extension's per-frame resources are free again), `setGameTexture`; `D3dCommon.h`'s `createRootSignature` (1.1 where supported) and `setDebugName`.
 - Textures an engine made on a backend are gone with it: `gpu::getGeneration` changes.
+
+## Graphics backends: where they stand
+
+The reference is [docs/GRAPHICS_BACKENDS.md](docs/GRAPHICS_BACKENDS.md) (with
+[docs/gpu_backend_design.md](docs/gpu_backend_design.md)); this lists what follows it and what doesn't yet (2026-10-23).
+Every GPU backend reports `GpuBackend::getCaps()` (`BackendCaps`: tier, API, feature bits), logged at the start;
+`HANAHANU_FORCE_FLOOR=1` caps it to the floor. `HANAHANU_D3D_DEBUG` turns the Direct3D debug layers on in a Release build
+(they're on in Debug builds).
+
+| Backend | Follows | Not yet |
+|---|---|---|
+| d3d11 | Floor FL 11_0 (11_1 asked first); the highest `ID3D11Device` and DXGI factory; options queried (constant buffer offsets with no-overwrite maps, fences, tearing) into the caps and a tier; the adapter by GPU preference; flip-discard, else flip-sequential; tearing without V-Sync; a frame-latency waitable object (its wait timed: `getCpuWaitMs`); shaders DXBC 5.0 compiled at build time (`cmake/HanahanuHlsl.cmake`); debug layer in Debug builds; object names | PIX / RenderDoc markers; HDR; a WARP run |
+| d3d12 | Floor FL 11_0 + SM 6.0 (DXIL compiled at build time); the highest `ID3D12Device`; feature level, shader model, root signature 1.1, binding tier, enhanced barriers queried; root signature 1.1 where supported (1.0 at the floor); two frames in flight on fences, upload rings and releases after their fence; tearing; a frame-latency waitable object; debug layer in Debug builds (its messages logged; the clear-value hint filtered); object names | **The modern paths** (enhanced barriers, bindless SM 6.6): the code runs the floor's (legacy barriers, descriptor tables) on every tier; **the Agility SDK** (a dependency to decide: the inbox runtime now); D3D12MA (a dependency to decide); DRED; PIX markers; GPU-based validation; a WARP run |
+| vulkan | Two frames in flight on fences; SPIR-V committed (built offline) | **No caps queried** (reports "not queried yet"); 1.1 / 1.2 / 1.4 feature chains; dynamic rendering, synchronization2, timeline semaphores (render passes and binary sync now); `VkPipelineCache` persisted; VMA and volk (dependencies to decide); validation in Debug builds by default (the layer is used through the environment now) |
+| opengl, opengl-software | 3.3 core / ES 3.0 (the floor) | **No caps queried**; the 4.6 target paths (DSA, immutable storage, `KHR_debug` callback, SPIR-V); shaders compiled at run time (GLSL: the floor's way) |
+
+Also: ImGui's DX11 / DX12 backends (the dev UI only) compile their own shaders at run time with D3DCompile.
 
 ## Dependencies
 
 Fetched at configure time, nothing of them in the repo: SDL3 (pinned release, or `HANAHANU_USE_SYSTEM_SDL3=ON`), Dear
 ImGui (docking branch, pinned). The Vulkan SDK's headers (`find_package(Vulkan)`; the API is loaded at run time); with
-`HANAHANU_BUILD_SHADERS=ON` its glslangValidator remakes the committed SPIR-V. On Windows the system's Direct3D 11 / 12,
-DXGI and D3DCompiler (the Direct3D backends compile their HLSL, `shaders/present_rules.hlsl`, when they start: ~50 ms,
-logged). `HANAHANU_D3D_DEBUG` set in the environment turns on the Direct3D debug layer (Windows' Graphics Tools) and
-logs its messages.
+`HANAHANU_BUILD_SHADERS=ON` its glslangValidator remakes the committed SPIR-V. On Windows the system's Direct3D 11 / 12 and
+DXGI, and the Windows SDK's FXC and DXC at build time (`cmake/HanahanuHlsl.cmake`: the Direct3D backends' HLSL to DXBC
+and DXIL; also used by the engines for their renderers' shaders).
 
 ## Building on its own
 
