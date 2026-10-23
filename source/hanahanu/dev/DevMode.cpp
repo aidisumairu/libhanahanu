@@ -317,6 +317,8 @@ namespace hanahanu::dev
 				ImGui::Text("GPU: %.3f ms per present (%s)", gpuMs, platform::gpu::getBackendName(mContext.mWindow->getBackendType()));
 			else
 				ImGui::Text("GPU: not measured by the %s renderer", platform::gpu::getBackendName(mContext.mWindow->getBackendType()));
+			if (const double waitMs = mContext.mWindow->getCpuWaitMs(); waitMs >= 0.0)
+				ImGui::Text("CPU waiting for the GPU: %.3f ms per present", waitMs);
 		}
 		ImGui::Text("Game: %.3f fps, presents: %.2f/s", mGameFps, mPresentFps);
 		if (nullptr != mContext.mWindow)
@@ -479,7 +481,7 @@ namespace hanahanu::dev
 
 		// The graphics backend: switched between two frames by the Application
 		int backend = static_cast<int>(window.getBackendType());
-		if (ImGui::Combo("Renderer", &backend, "software\0opengl-software\0opengl\0vulkan\0") && mContext.mOnRendererRequested)
+		if (ImGui::Combo("Renderer", &backend, "software\0opengl-software\0opengl\0vulkan\0d3d11\0d3d12\0") && mContext.mOnRendererRequested)
 			mContext.mOnRendererRequested(static_cast<platform::gpu::BackendType>(backend));
 		ImGui::TextWrapped("%s", window.getBackendDescription().c_str());
 		ImGui::Separator();

@@ -10,8 +10,13 @@ Rules (the user's, as in both engines):
   application, renderer, input mapping or dev viewers stay in the engine; an engine draws its own way through a
   backend extension (README.md).
 - **The graphics backends of both engines live here** (user, 2026-10-21: "update libhanahanu to support the 4 because
-  on hanatoka there is a plan to add direct x too"): software, opengl-software, opengl, vulkan; a later Direct3D
-  backend (Hanatoka's plan) goes here too. An engine's own GPU drawing stays an extension.
+  on hanatoka there is a plan to add direct x too"): software, opengl-software, opengl, vulkan, d3d11 and d3d12
+  (Windows; d3d12 asked for with d3d11, 2026-10-23). An engine's own GPU drawing stays an extension.
+- **The GPU backends follow [docs/gpu_backend_design.md](docs/gpu_backend_design.md)** (user, 2026-10-23): measure
+  first, shaders and pipelines made before they're needed (never while drawing) and cached, no needless CPU-GPU waits,
+  explicit lifetimes (nothing freed or reused while a frame in flight can read it), creation and waits observable,
+  the APIs' differences kept; small, measured steps.
+- `shaders/present_rules.glsl` and `present_rules.hlsl` are the same rules in two languages: change both.
 - A change here must keep both engines building: say which engine was checked (Hanatoka is switched over first; Hanuka
   adopts it in its own session).
 - Don't commit unless asked; give the commit message at the end of a session (the user commits).

@@ -40,10 +40,10 @@ namespace hanahanu::platform
 namespace hanahanu::platform::gpu
 {
 
-	enum class BackendType : uint8 { Software, OpenGlSoftware, OpenGl, Vulkan };
-	inline constexpr int BACKEND_COUNT = 4;
+	enum class BackendType : uint8 { Software, OpenGlSoftware, OpenGl, Vulkan, Direct3D11, Direct3D12 };
+	inline constexpr int BACKEND_COUNT = 6;
 
-	const char* getBackendName(BackendType type);			// "software", "opengl-software", "opengl", "vulkan"
+	const char* getBackendName(BackendType type);			// "software", "opengl-software", "opengl", "vulkan", "d3d11", "d3d12"
 	std::optional<BackendType> findBackend(std::string_view name);
 	uint64 getWindowFlags(BackendType type);				// SDL_WINDOW_OPENGL / SDL_WINDOW_VULKAN / 0
 	std::optional<BackendType> getFallback(BackendType type);	// the next one to try, none after software
@@ -102,6 +102,9 @@ namespace hanahanu::platform::gpu
 		// The GPU's time for a recent pass (uploads, frame pass, presentation, dev UI) in milliseconds; -1: not measured
 		// (dev mode's Performance window)
 		virtual double getGpuMs() const									{ return -1.0; }
+		// The CPU's waits for the GPU (fences) in the last present, in milliseconds; -1: not measured (the waits are the
+		// driver's own)
+		virtual double getCpuWaitMs() const								{ return -1.0; }
 
 		// Dear ImGui (the SDL3 platform backend and this backend's renderer backend); the ImGui context exists
 		virtual bool startImGui() = 0;
@@ -121,7 +124,7 @@ namespace hanahanu::platform::gpu
 		std::unique_ptr<BackendExtension> mExtension;
 	};
 
-	// The backend's object (not started); null for a backend this build doesn't have yet
+	// The backend's object (not started); null for a backend this build doesn't have (the Direct3D ones off Windows)
 	std::unique_ptr<GpuBackend> createBackend(BackendType type);
 
 	// For the backends' destroy(): a new generation

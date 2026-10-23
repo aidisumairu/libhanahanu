@@ -7,6 +7,10 @@
 #include "hanahanu/platform/gpu/OpenGlBackend.h"
 #include "hanahanu/platform/gpu/SoftwareBackend.h"
 #include "hanahanu/platform/gpu/VulkanBackend.h"
+#if defined(_WIN32)
+#include "hanahanu/platform/gpu/D3d11Backend.h"
+#include "hanahanu/platform/gpu/D3d12Backend.h"
+#endif
 
 #include <SDL3/SDL.h>
 
@@ -20,7 +24,7 @@ namespace hanahanu::platform::gpu
 
 	namespace
 	{
-		const char* const BACKEND_NAMES[BACKEND_COUNT] = { "software", "opengl-software", "opengl", "vulkan" };
+		const char* const BACKEND_NAMES[BACKEND_COUNT] = { "software", "opengl-software", "opengl", "vulkan", "d3d11", "d3d12" };
 		std::atomic<uint32> gGeneration = 1;
 	}
 
@@ -52,6 +56,8 @@ namespace hanahanu::platform::gpu
 	{
 		switch (type)
 		{
+			case BackendType::Direct3D12:		return BackendType::Direct3D11;
+			case BackendType::Direct3D11:
 			case BackendType::Vulkan:			return BackendType::OpenGl;
 			case BackendType::OpenGl:			return BackendType::OpenGlSoftware;
 			case BackendType::OpenGlSoftware:	return BackendType::Software;
@@ -109,6 +115,10 @@ namespace hanahanu::platform::gpu
 			case BackendType::OpenGlSoftware:	return std::make_unique<OpenGlBackend>(BackendType::OpenGlSoftware);
 			case BackendType::OpenGl:			return std::make_unique<OpenGlBackend>(BackendType::OpenGl);
 			case BackendType::Vulkan:			return std::make_unique<VulkanBackend>();
+#if defined(_WIN32)
+			case BackendType::Direct3D11:		return std::make_unique<D3d11Backend>();
+			case BackendType::Direct3D12:		return std::make_unique<D3d12Backend>();
+#endif
 			default:							return nullptr;
 		}
 	}
