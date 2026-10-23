@@ -34,7 +34,7 @@ target_compile_definitions(hanahanu_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTION
 target_link_libraries(hanahanu_imgui PUBLIC SDL3::SDL3 hanahanu::vulkan_headers)		# Vulkan: loaded at run time (VK_NO_PROTOTYPES)
 if(WIN32)
 	target_sources(hanahanu_imgui PRIVATE "${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp" "${imgui_SOURCE_DIR}/backends/imgui_impl_dx12.cpp")
-	target_link_libraries(hanahanu_imgui PUBLIC d3d11 d3d12 dxgi d3dcompiler)
+	target_link_libraries(hanahanu_imgui PUBLIC hanahanu::agility d3d11 d3d12 dxgi d3dcompiler)
 endif()
 if(ANDROID)
 	# ImGui's OpenGL backend on OpenGL ES 3 (it links the system's GLES library)

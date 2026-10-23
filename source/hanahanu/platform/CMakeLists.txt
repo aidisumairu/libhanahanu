@@ -42,7 +42,8 @@ if (WIN32)
 		gpu/D3d11Backend.h
 		gpu/D3d12Backend.cpp
 		gpu/D3d12Backend.h)
-	target_link_libraries(hanahanu_platform PRIVATE d3d11 d3d12 dxgi dxguid)
+	# (the Agility SDK's headers public: an engine's d3d12 extension sees the same d3d12.h)
+	target_link_libraries(hanahanu_platform PUBLIC hanahanu::agility PRIVATE d3d11 d3d12 dxgi dxguid)
 	hanahanu_add_hlsl(TARGET hanahanu_platform NAME d3d_present
 		SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/gpu/shaders/d3d_present.hlsl"
 		DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/gpu/shaders/present_rules.hlsl"

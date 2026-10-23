@@ -1,6 +1,7 @@
 # Build outputs
 build/
 out/
+deps/
 *.pdb
 *.obj
 *.ilk

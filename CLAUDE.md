@@ -24,7 +24,10 @@ Rules (the user's, as in both engines):
     they're needed (never mid-frame) and cached; no needless CPU-GPU waits; explicit lifetimes; creation, caches and
     waits observable; small, measured steps.
   Where the code doesn't follow them yet, the gap is listed in README.md ("Graphics backends: where they stand") until
-  it's closed. New dependencies they name (the Agility SDK, D3D12MA, VMA, volk) need the user's yes first.
+  it's closed. The dependencies they name are in the repo as the user added them (2026-10-23), extracted at its root:
+  `D3D12MemoryAllocator-3.2.0`, `VulkanMemoryAllocator-3.4.0`, `volk-1.4.350`, `microsoft.direct3d.d3d12.1.619.6` (the
+  Agility SDK: cmake/HanahanuAgility.cmake, `hanahanu_use_agility(<executable>)`). Other new dependencies need the user's
+  yes first.
 - `shaders/present_rules.glsl` and `present_rules.hlsl` are the same rules in two languages: change both.
 - A change here must keep both engines building: say which engine was checked (Hanatoka is switched over first; Hanuka
   adopts it in its own session).

@@ -143,9 +143,21 @@ namespace hanahanu::platform::gpu
 		caps.mTier = (caps.mBindless && caps.mEnhancedBarriers && levels.MaxSupportedFeatureLevel >= D3D_FEATURE_LEVEL_12_2) ? Tier::Modern
 			: (caps.mRootSignature11 && options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_2) ? Tier::Mid : Tier::Floor;
 		const D3D_FEATURE_LEVEL level = levels.MaxSupportedFeatureLevel;
-		caps.mApi = std::format("feature level {}_{}, ID3D12Device{}, {}, inbox runtime", (int(level) >> 12) & 0xf, (int(level) >> 8) & 0xf,
-			(interfaceVersion > 0) ? std::to_string(interfaceVersion) : "", dxgi);
-		BackendCaps floor;					// feature level 11_0, Shader Model 6.0, binding tier 1, the inbox runtime
+		// The runtime: the Agility SDK's when D3D12Core.dll came from the executable's D3D12\ folder (cmake/HanahanuAgility.cmake),
+		// else Windows' own (an OS too old for it, or an executable without its exports)
+		std::string runtime = "inbox runtime";
+		wchar_t core[MAX_PATH] = {}, exe[MAX_PATH] = {};
+		if (const HMODULE module = GetModuleHandleW(L"D3D12Core.dll"); nullptr != module && GetModuleFileNameW(module, core, MAX_PATH) > 0
+			&& GetModuleFileNameW(nullptr, exe, MAX_PATH) > 0)
+		{
+			std::wstring folder(exe);
+			folder.resize(folder.find_last_of(L"\\/") + 1);
+			if (std::wstring_view(core).starts_with(folder + L"D3D12\\"))
+				runtime = std::format("Agility SDK {}", D3D12_SDK_VERSION);
+		}
+		caps.mApi = std::format("feature level {}_{}, ID3D12Device{}, {}, {}", (int(level) >> 12) & 0xf, (int(level) >> 8) & 0xf,
+			(interfaceVersion > 0) ? std::to_string(interfaceVersion) : "", dxgi, runtime);
+		BackendCaps floor;					// feature level 11_0, Shader Model 6.0, binding tier 1
 		floor.mComputeShaders = true;
 		floor.mTimelineSync = true;
 		floor.mPersistentMapping = true;

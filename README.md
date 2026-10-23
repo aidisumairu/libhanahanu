@@ -47,8 +47,8 @@ Every GPU backend reports `GpuBackend::getCaps()` (`BackendCaps`: tier, API, fea
 | Backend | Follows | Not yet |
 |---|---|---|
 | d3d11 | Floor FL 11_0 (11_1 asked first); the highest `ID3D11Device` and DXGI factory; options queried (constant buffer offsets with no-overwrite maps, fences, tearing) into the caps and a tier; the adapter by GPU preference; flip-discard, else flip-sequential; tearing without V-Sync; a frame-latency waitable object (its wait timed: `getCpuWaitMs`); shaders DXBC 5.0 compiled at build time (`cmake/HanahanuHlsl.cmake`); debug layer in Debug builds; object names | PIX / RenderDoc markers; HDR; a WARP run |
-| d3d12 | Floor FL 11_0 + SM 6.0 (DXIL compiled at build time); the highest `ID3D12Device`; feature level, shader model, root signature 1.1, binding tier, enhanced barriers queried; root signature 1.1 where supported (1.0 at the floor); two frames in flight on fences, upload rings and releases after their fence; tearing; a frame-latency waitable object; debug layer in Debug builds (its messages logged; the clear-value hint filtered); object names | **The modern paths** (enhanced barriers, bindless SM 6.6): the code runs the floor's (legacy barriers, descriptor tables) on every tier; **the Agility SDK** (a dependency to decide: the inbox runtime now); D3D12MA (a dependency to decide); DRED; PIX markers; GPU-based validation; a WARP run |
-| vulkan | Two frames in flight on fences; SPIR-V committed (built offline) | **No caps queried** (reports "not queried yet"); 1.1 / 1.2 / 1.4 feature chains; dynamic rendering, synchronization2, timeline semaphores (render passes and binary sync now); `VkPipelineCache` persisted; VMA and volk (dependencies to decide); validation in Debug builds by default (the layer is used through the environment now) |
+| d3d12 | The Agility SDK 1.619.6 (retail; `hanahanu_use_agility` in an engine's executable: the exports, `D3D12\D3D12Core.dll` beside it, the SDK layers in Debug builds; the caps say "Agility SDK 619" or "inbox runtime"); floor FL 11_0 + SM 6.0 (DXIL compiled at build time); the highest `ID3D12Device`; feature level, shader model, root signature 1.1, binding tier, enhanced barriers queried; root signature 1.1 where supported (1.0 at the floor); two frames in flight on fences, upload rings and releases after their fence; tearing; a frame-latency waitable object; debug layer in Debug builds (its messages logged; the clear-value hint filtered); object names | **The modern paths** (enhanced barriers, bindless SM 6.6): the code runs the floor's (legacy barriers, descriptor tables) on every tier; D3D12MA (in the repo, not used yet: committed resources now); DRED; PIX markers; GPU-based validation; a WARP run |
+| vulkan | Two frames in flight on fences; SPIR-V committed (built offline) | **No caps queried** (reports "not queried yet"); 1.1 / 1.2 / 1.4 feature chains; dynamic rendering, synchronization2, timeline semaphores (render passes and binary sync now); `VkPipelineCache` persisted; VMA and volk (in the repo, not used yet: VulkanFunctions and findMemoryType now); validation in Debug builds by default (the layer is used through the environment now) |
 | opengl, opengl-software | 3.3 core / ES 3.0 (the floor) | **No caps queried**; the 4.6 target paths (DSA, immutable storage, `KHR_debug` callback, SPIR-V); shaders compiled at run time (GLSL: the floor's way) |
 
 Also: ImGui's DX11 / DX12 backends (the dev UI only) compile their own shaders at run time with D3DCompile.
@@ -60,6 +60,12 @@ ImGui (docking branch, pinned). The Vulkan SDK's headers (`find_package(Vulkan)`
 `HANAHANU_BUILD_SHADERS=ON` its glslangValidator remakes the committed SPIR-V. On Windows the system's Direct3D 11 / 12 and
 DXGI, and the Windows SDK's FXC and DXC at build time (`cmake/HanahanuHlsl.cmake`: the Direct3D backends' HLSL to DXBC
 and DXIL; also used by the engines for their renderers' shaders).
+
+In the repo, as extracted releases at its root (added by the user, 2026-10-23): the DirectX 12 Agility SDK 1.619.6
+(`microsoft.direct3d.d3d12.1.619.6`, Microsoft's license; `cmake/HanahanuAgility.cmake`: its headers ahead of the
+Windows SDK's, `hanahanu_use_agility(<executable>)` for the exports and the runtime copied into `D3D12\` after each
+build; an executable with the exports must ship that folder, or Direct3D 12 doesn't start and the backend falls back),
+D3D12MemoryAllocator 3.2.0, VulkanMemoryAllocator 3.4.0 and volk 1.4.350 (MIT; not built yet).
 
 ## Building on its own
 
