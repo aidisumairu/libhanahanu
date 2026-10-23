@@ -34,18 +34,19 @@ add_library(hanahanu_platform STATIC
 	gpu/shaders/vulkan_quad.vert)
 add_library(hanahanu::platform ALIAS hanahanu_platform)
 if (WIN32)
-	# The Direct3D backends: the system's d3d11 / d3d12 / dxgi, D3DCompile (d3dcompiler_47.dll, part of Windows 10)
+	# The Direct3D backends: the system's d3d11 / d3d12 / dxgi; their presentation shader compiled at build time
 	target_sources(hanahanu_platform PRIVATE
 		gpu/D3dCommon.cpp
 		gpu/D3dCommon.h
 		gpu/D3d11Backend.cpp
 		gpu/D3d11Backend.h
 		gpu/D3d12Backend.cpp
-		gpu/D3d12Backend.h
-		gpu/shaders/present_rules.hlsl)
-	target_link_libraries(hanahanu_platform PRIVATE d3d11 d3d12 dxgi d3dcompiler)
-	# (embedded and compiled at run time, not by the Visual Studio generator's FXC step)
-	set_source_files_properties(gpu/shaders/present_rules.hlsl PROPERTIES VS_TOOL_OVERRIDE "None" HEADER_FILE_ONLY ON)
+		gpu/D3d12Backend.h)
+	target_link_libraries(hanahanu_platform PRIVATE d3d11 d3d12 dxgi dxguid)
+	hanahanu_add_hlsl(TARGET hanahanu_platform NAME d3d_present
+		SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/gpu/shaders/d3d_present.hlsl"
+		DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/gpu/shaders/present_rules.hlsl"
+		OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/hanahanu/platform/gpu")
 endif()
 hanahanu_target_options(hanahanu_platform)
 target_link_libraries(hanahanu_platform PUBLIC hanahanu::core SDL3::SDL3 PRIVATE hanahanu::imgui hanahanu::vulkan_headers)
@@ -63,7 +64,6 @@ function(hanahanu_embed_glsl source header variable)
 		@ONLY)
 endfunction()
 hanahanu_embed_glsl(present_rules.glsl GlPresentRules.h PRESENT_RULES_GLSL)
-hanahanu_embed_glsl(present_rules.hlsl D3dPresentRules.h PRESENT_RULES_HLSL)		# (the Direct3D backends' HLSL)
 target_include_directories(hanahanu_platform PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 # The vulkan backend's SPIR-V (committed in gpu/shaders/spirv/), remade from the GLSL with HANAHANU_BUILD_SHADERS=ON

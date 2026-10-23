@@ -12,10 +12,19 @@ Rules (the user's, as in both engines):
 - **The graphics backends of both engines live here** (user, 2026-10-21: "update libhanahanu to support the 4 because
   on hanatoka there is a plan to add direct x too"): software, opengl-software, opengl, vulkan, d3d11 and d3d12
   (Windows; d3d12 asked for with d3d11, 2026-10-23). An engine's own GPU drawing stays an extension.
-- **The GPU backends follow [docs/gpu_backend_design.md](docs/gpu_backend_design.md)** (user, 2026-10-23): measure
-  first, shaders and pipelines made before they're needed (never while drawing) and cached, no needless CPU-GPU waits,
-  explicit lifetimes (nothing freed or reused while a frame in flight can read it), creation and waits observable,
-  the APIs' differences kept; small, measured steps.
+- **Before any graphics backend or renderer work, read and follow both of these** (user, 2026-10-23): they are the
+  reference for every backend here (software aside) and for the engines' renderers on them (their extensions):
+  - [docs/GRAPHICS_BACKENDS.md](docs/GRAPHICS_BACKENDS.md), the **must reference**: "target the latest, floor at the
+    minimum" (the version matrix: floors and targets per API; never raise or lower a floor without asking),
+    capabilities queried once into a capability struct with tiers (logged at start-up, a force-floor switch to test the
+    floor path), the modern path first and the floor's fallback tested, shaders compiled offline (DXBC for Direct3D 11,
+    DXIL for Direct3D 12, SPIR-V for Vulkan), debug / validation layers on in Debug builds, the per-API best practices
+    and the "do not" list; update it when a version fact turns out wrong or a feature row is added.
+  - [docs/gpu_backend_design.md](docs/gpu_backend_design.md): measure first; shaders and pipelines prepared before
+    they're needed (never mid-frame) and cached; no needless CPU-GPU waits; explicit lifetimes; creation, caches and
+    waits observable; small, measured steps.
+  Where the code doesn't follow them yet, the gap is listed in README.md ("Graphics backends: where they stand") until
+  it's closed. New dependencies they name (the Agility SDK, D3D12MA, VMA, volk) need the user's yes first.
 - `shaders/present_rules.glsl` and `present_rules.hlsl` are the same rules in two languages: change both.
 - A change here must keep both engines building: say which engine was checked (Hanatoka is switched over first; Hanuka
   adopts it in its own session).

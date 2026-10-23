@@ -10,11 +10,19 @@
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
+#include <d3d11_4.h>
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_sdl3.h>
 
 #include <chrono>
 #include <format>
+
+
+namespace
+{
+	#include "hanahanu/platform/gpu/d3d_present_vs_dxbc.h"
+	#include "hanahanu/platform/gpu/d3d_present_ps_dxbc.h"
+}
 
 
 namespace hanahanu::platform::gpu
@@ -36,60 +44,87 @@ namespace hanahanu::platform::gpu
 		if (nullptr == hwnd)
 			return fail("the window has no HWND", E_FAIL);
 
-		static constexpr D3D_FEATURE_LEVEL LEVELS[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 };
-		D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_10_0;
-		UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-		if (nullptr != SDL_getenv("HANAHANU_D3D_DEBUG"))		// the debug layer (Windows' Graphics Tools)
-			flags |= D3D11_CREATE_DEVICE_DEBUG;
-		HRESULT result = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, LEVELS,
-			UINT(std::size(LEVELS)), D3D11_SDK_VERSION, &mDevice, &level, &mContext);
-		if (FAILED(result))		// (the 11.1 level is unknown to a Direct3D 11.0 runtime)
-			result = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, LEVELS + 1,
-				UINT(std::size(LEVELS) - 1), D3D11_SDK_VERSION, &mDevice, &level, &mContext);
-		if (FAILED(result) && (flags & D3D11_CREATE_DEVICE_DEBUG) != 0)		// (no debug layer installed)
+		// The factory (DXGI 1.2 at least) and the adapter (the high-performance one where DXGI 1.6 can say)
+		ComPtr<IDXGIFactory2> factory;
+		std::string dxgi;
+		if (!createFactory(factory, dxgi))
+			return fail("no DXGI 1.2 factory", E_FAIL);
+		const ComPtr<IDXGIAdapter1> preferred = pickAdapter(factory.Get());
+
+		// The device: feature level 11_1, or the floor 11_0 (docs/GRAPHICS_BACKENDS.md 1, 4.1); the debug layer in Debug
+		// builds when it's installed
+		static constexpr D3D_FEATURE_LEVEL LEVELS[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
+		D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+		const D3D_DRIVER_TYPE driver = (nullptr != preferred) ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE;
+		const auto createDevice = [&](UINT flags)
 		{
-			HANAHANU_LOG_WARNING("d3d11 backend: no debug layer (0x{:08x})", uint32(result));
-			result = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, LEVELS + 1,
-				UINT(std::size(LEVELS) - 1), D3D11_SDK_VERSION, &mDevice, &level, &mContext);
+			HRESULT r = D3D11CreateDevice(preferred.Get(), driver, nullptr, flags, LEVELS, UINT(std::size(LEVELS)), D3D11_SDK_VERSION,
+				&mDevice, &level, &mContext);
+			if (r == E_INVALIDARG)		// (a Direct3D 11.0 runtime doesn't know 11_1)
+				r = D3D11CreateDevice(preferred.Get(), driver, nullptr, flags, LEVELS + 1, 1, D3D11_SDK_VERSION, &mDevice, &level, &mContext);
+			return r;
+		};
+		HRESULT result = createDevice(wantDebugLayer() ? D3D11_CREATE_DEVICE_DEBUG : 0);
+		if (FAILED(result) && wantDebugLayer())
+		{
+			HANAHANU_LOG_WARNING("d3d11 backend: no debug layer (Windows' Graphics Tools aren't installed: 0x{:08x})", uint32(result));
+			result = createDevice(0);
 		}
 		if (FAILED(result))
 			return fail("can't create the device", result);
-		if (SUCCEEDED(mDevice.As(&mInfoQueue)))		// (only with the debug layer)
+		if (SUCCEEDED(mDevice.As(&mInfoQueue)))
 			HANAHANU_LOG_INFO("d3d11 backend: the debug layer is on, its messages logged at each present");
 
-		ComPtr<IDXGIDevice> dxgiDevice;
-		ComPtr<IDXGIAdapter> adapter;
-		ComPtr<IDXGIFactory2> factory;
-		if (FAILED(result = mDevice.As(&dxgiDevice)) || FAILED(result = dxgiDevice->GetAdapter(&adapter))
-			|| FAILED(result = adapter->GetParent(IID_PPV_ARGS(&factory))))
-			return fail("no DXGI 1.2 factory", result);
+		// The capabilities (docs/GRAPHICS_BACKENDS.md 2.1, 4.1): the highest device interface, the optional features
+		// queried, the tier from them
+		ComPtr<ID3D11Device1> device1;
+		ComPtr<ID3D11Device3> device3;
+		ComPtr<ID3D11Device5> device5;
+		const int interfaceVersion = SUCCEEDED(mDevice.As(&device5)) ? 5 : SUCCEEDED(mDevice.As(&device3)) ? 3
+			: SUCCEEDED(mDevice.As(&device1)) ? 1 : 0;
+		D3D11_FEATURE_DATA_D3D11_OPTIONS options = {};
+		mDevice->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS, &options, sizeof(options));
+		ComPtr<ID3D11Fence> fence;
+		BackendCaps caps;
+		caps.mComputeShaders = true;									// (feature level 11_0)
+		caps.mConstantBufferOffsets = options.ConstantBufferOffsetting && options.MapNoOverwriteOnDynamicConstantBuffer;	// (a ring needs both)
+		caps.mTimelineSync = nullptr != device5 && SUCCEEDED(device5->CreateFence(0, D3D11_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
+		caps.mTearing = supportsTearing(factory.Get());
+		caps.mShaderModel = 0x50;
+		caps.mTier = (caps.mConstantBufferOffsets && caps.mTimelineSync && caps.mTearing) ? Tier::Modern
+			: (level >= D3D_FEATURE_LEVEL_11_1 && caps.mConstantBufferOffsets) ? Tier::Mid : Tier::Floor;
+		caps.mApi = std::format("feature level {}, ID3D11Device{}, {}", (level >= D3D_FEATURE_LEVEL_11_1) ? "11_1" : "11_0",
+			(interfaceVersion > 0) ? std::to_string(interfaceVersion) : "", dxgi);
+		BackendCaps floor;					// feature level 11_0 on the Direct3D 11.0 runtime, DXGI 1.2
+		floor.mComputeShaders = true;
+		floor.mShaderModel = 0x50;
+		setCaps(std::move(caps), std::move(floor));
 
-		// Flip model (Windows 10); the blit model where it isn't there
+		// The swap chain: flip model, discard (Windows 10) else sequential (docs/GRAPHICS_BACKENDS.md 4.2); tearing allowed
+		// without V-Sync where supported; a frame-latency waitable object (present() waits on it, timed)
 		DXGI_SWAP_CHAIN_DESC1 desc = {};
 		desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
 		desc.SampleDesc.Count = 1;
 		desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
 		desc.BufferCount = 2;
 		desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+		mSwapFlags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | (mCaps.mTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
+		desc.Flags = mSwapFlags;
 		result = factory->CreateSwapChainForHwnd(mDevice.Get(), hwnd, &desc, nullptr, nullptr, &mSwapChain);
 		if (FAILED(result))
 		{
-			mFlip = false;
-			desc.BufferCount = 1;
-			desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+			desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
 			result = factory->CreateSwapChainForHwnd(mDevice.Get(), hwnd, &desc, nullptr, nullptr, &mSwapChain);
 		}
 		if (FAILED(result))
 			return fail("can't create the swap chain", result);
 		factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);		// (fullscreen is the window's, borderless)
+		ComPtr<IDXGISwapChain2> swapChain2;
+		if (SUCCEEDED(mSwapChain.As(&swapChain2)))
+			mFrameLatency = swapChain2->GetFrameLatencyWaitableObject();
 
-		// The presentation's shaders and states, made once here (timed: none is made while drawing)
+		// The presentation's shaders (compiled at build time) and states, made once here: none while drawing
 		const auto started = std::chrono::steady_clock::now();
-		ComPtr<ID3DBlob> vertex, pixel;
-		std::string error;
-		if (!compilePresentShaders(vertex, pixel, &error))
-			return fail(error, E_FAIL);
-		const double compileMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 		D3D11_BUFFER_DESC constants = { sizeof(D3dPresentConstants), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
 		D3D11_SAMPLER_DESC sampler = {};
 		sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -102,15 +137,18 @@ namespace hanahanu::platform::gpu
 		rasterizer.FillMode = D3D11_FILL_SOLID;
 		rasterizer.CullMode = D3D11_CULL_NONE;
 		rasterizer.DepthClipEnable = TRUE;
-		if (FAILED(result = mDevice->CreateVertexShader(vertex->GetBufferPointer(), vertex->GetBufferSize(), nullptr, &mVertexShader))
-			|| FAILED(result = mDevice->CreatePixelShader(pixel->GetBufferPointer(), pixel->GetBufferSize(), nullptr, &mPixelShader))
+		if (FAILED(result = mDevice->CreateVertexShader(D3D_PRESENT_VS_DXBC, sizeof(D3D_PRESENT_VS_DXBC), nullptr, &mVertexShader))
+			|| FAILED(result = mDevice->CreatePixelShader(D3D_PRESENT_PS_DXBC, sizeof(D3D_PRESENT_PS_DXBC), nullptr, &mPixelShader))
 			|| FAILED(result = mDevice->CreateBuffer(&constants, nullptr, &mConstants))
 			|| FAILED(result = mDevice->CreateSamplerState(&sampler, &mNearest))
 			|| FAILED(result = mDevice->CreateSamplerState(&linear, &mLinear))
 			|| FAILED(result = mDevice->CreateRasterizerState(&rasterizer, &mRasterizer)))
 			return fail("can't create the presentation's objects", result);
-		HANAHANU_LOG_INFO("d3d11 backend: the presentation's shaders compiled in {:.1f} ms, its objects made in {:.1f} ms", compileMs,
-			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() - compileMs);
+		setDebugName(mVertexShader.Get(), "present vertex shader");
+		setDebugName(mPixelShader.Get(), "present pixel shader");
+		setDebugName(mConstants.Get(), "present constants");
+		HANAHANU_LOG_INFO("d3d11 backend: the presentation's shaders (compiled at build time) and states made in {:.1f} ms",
+			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
 
 		D3D11_QUERY_DESC disjoint = { D3D11_QUERY_TIMESTAMP_DISJOINT, 0 }, timestamp = { D3D11_QUERY_TIMESTAMP, 0 };
 		for (Timing& timing : mTimings)
@@ -120,9 +158,12 @@ namespace hanahanu::platform::gpu
 				timing = {};
 		}
 
-		const char* const levelName = (level >= D3D_FEATURE_LEVEL_11_1) ? "11_1" : (level >= D3D_FEATURE_LEVEL_11_0) ? "11_0"
-			: (level >= D3D_FEATURE_LEVEL_10_1) ? "10_1" : "10_0";
-		mDescription = std::format("Direct3D 11 (feature level {}, {}{})", levelName, getAdapterName(adapter.Get()), mFlip ? "" : ", blit model");
+		ComPtr<IDXGIDevice> dxgiDevice;
+		ComPtr<IDXGIAdapter> adapter;
+		if (SUCCEEDED(mDevice.As(&dxgiDevice)))
+			dxgiDevice->GetAdapter(&adapter);
+		mDescription = std::format("Direct3D 11 (feature level {}, {})", (level >= D3D_FEATURE_LEVEL_11_1) ? "11_1" : "11_0",
+			getAdapterName(adapter.Get()));
 		return updateTarget();
 	}
 
@@ -159,10 +200,14 @@ namespace hanahanu::platform::gpu
 		mVertexShader.Reset();
 		mTarget.Reset();
 		mTargetWidth = mTargetHeight = 0;
+		if (nullptr != mFrameLatency)
+			CloseHandle(mFrameLatency);
+		mFrameLatency = nullptr;
+		mSwapFlags = 0;
 		mSwapChain.Reset();
 		mContext.Reset();
 		mDevice.Reset();
-		mFlip = true;
+		mCaps = {};
 		mWindow = nullptr;
 		advanceGeneration();
 	}
@@ -192,7 +237,7 @@ namespace hanahanu::platform::gpu
 			return true;
 		mContext->OMSetRenderTargets(0, nullptr, nullptr);
 		mTarget.Reset();
-		HRESULT result = mSwapChain->ResizeBuffers(0, UINT(width), UINT(height), DXGI_FORMAT_UNKNOWN, 0);
+		HRESULT result = mSwapChain->ResizeBuffers(0, UINT(width), UINT(height), DXGI_FORMAT_UNKNOWN, mSwapFlags);
 		ComPtr<ID3D11Texture2D> buffer;
 		if (SUCCEEDED(result))
 			result = mSwapChain->GetBuffer(0, IID_PPV_ARGS(&buffer));
@@ -348,9 +393,19 @@ namespace hanahanu::platform::gpu
 			return;
 		endTiming();
 		logDebugMessages<D3D11_MESSAGE>(mInfoQueue.Get(), "d3d11");
-		const HRESULT result = mSwapChain->Present(mVSync ? 1 : 0, 0);
+		// Without V-Sync: tearing where allowed (docs/GRAPHICS_BACKENDS.md 4.2)
+		const bool tearing = !mVSync && (mSwapFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0;
+		const HRESULT result = mSwapChain->Present(mVSync ? 1 : 0, tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
 		if (result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET)
 			HANAHANU_LOG_WARNING("d3d11 backend: the device was lost (0x{:08x})", uint32(mDevice->GetDeviceRemovedReason()));
+		// Until the swap chain can take the next frame (the frame-latency waitable object): the CPU's wait, timed
+		mCpuWaitMs = -1.0;
+		if (nullptr != mFrameLatency)
+		{
+			const auto started = std::chrono::steady_clock::now();
+			WaitForSingleObjectEx(mFrameLatency, 1000, TRUE);
+			mCpuWaitMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+		}
 	}
 
 	void D3d11Backend::uploadOverlay(const Framebuffer* overlay)

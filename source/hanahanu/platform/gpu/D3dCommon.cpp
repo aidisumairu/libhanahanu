@@ -3,10 +3,8 @@
 */
 
 #include "hanahanu/platform/gpu/D3dCommon.h"
-#include "hanahanu/platform/gpu/D3dPresentRules.h"
 
 #include <SDL3/SDL.h>
-#include <d3dcompiler.h>
 
 #include <windows.h>
 
@@ -14,70 +12,106 @@
 namespace hanahanu::platform::gpu
 {
 
-	namespace
+	bool wantDebugLayer()
 	{
-		// A quad over the viewport from the vertex number (no vertex buffer, a 4-vertex strip); texture row 0 at the top
-		const char* const VERTEX_SHADER = R"(
-struct Output
-{
-	float4 position : SV_Position;
-	float2 uv : TEXCOORD0;
-};
-Output main(uint id : SV_VertexID)
-{
-	float2 corner = float2(float(id & 1), float(id >> 1));
-	Output output;
-	output.uv = float2(corner.x, 1.0 - corner.y);
-	output.position = float4(corner * 2.0 - 1.0, 0.0, 1.0);
-	return output;
-}
-)";
-
-		const char* const PIXEL_DECLARATIONS = R"(
-cbuffer PresentConstants : register(b0)
-{
-	float2 uSize;
-	int uPixelArt;
-	int uOverlayOn;
-	int uShader;
-	int uLinear;
-};
-Texture2D uImage : register(t0);
-Texture2D uOverlay : register(t1);
-SamplerState uNearest : register(s0);
-SamplerState uLinearSampler : register(s1);
-float4 sampleImage(float2 uv)		{ return (uLinear != 0) ? uImage.Sample(uLinearSampler, uv) : uImage.Sample(uNearest, uv); }
-float4 sampleOverlay(float2 uv)		{ return (uLinear != 0) ? uOverlay.Sample(uLinearSampler, uv) : uOverlay.Sample(uNearest, uv); }
-#define PRESENT_SIZE uSize
-#define PRESENT_PIXEL_ART uPixelArt
-#define PRESENT_SHADER uShader
-#define PRESENT_OVERLAY_ON uOverlayOn
-)";
-
-		const char* const PIXEL_MAIN = R"(
-float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
-{
-	return presentPixel(uv, position.x);
-}
-)";
-
-		bool compile(const std::string& source, const char* target, Microsoft::WRL::ComPtr<ID3DBlob>& code, std::string* outError)
-		{
-			Microsoft::WRL::ComPtr<ID3DBlob> errors;
-			const HRESULT result = D3DCompile(source.data(), source.size(), "present", nullptr, nullptr, "main", target,
-				D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
-			if (SUCCEEDED(result))
-				return true;
-			*outError = std::string(target) + ": " + ((nullptr != errors)
-				? std::string(static_cast<const char*>(errors->GetBufferPointer()), errors->GetBufferSize()) : "D3DCompile failed");
-			return false;
-		}
+#if !defined(NDEBUG)
+		return true;
+#else
+		return nullptr != SDL_getenv("HANAHANU_D3D_DEBUG");
+#endif
 	}
 
-	bool compilePresentShaders(Microsoft::WRL::ComPtr<ID3DBlob>& vertex, Microsoft::WRL::ComPtr<ID3DBlob>& pixel, std::string* outError)
+	bool createFactory(Microsoft::WRL::ComPtr<IDXGIFactory2>& factory, std::string& version)
 	{
-		return compile(VERTEX_SHADER, "vs_5_0", vertex, outError)
-			&& compile(std::string(PIXEL_DECLARATIONS) + PRESENT_RULES_HLSL + PIXEL_MAIN, "ps_5_0", pixel, outError);
+		if (FAILED(CreateDXGIFactory2(wantDebugLayer() ? DXGI_CREATE_FACTORY_DEBUG : 0, IID_PPV_ARGS(&factory)))
+			&& FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))))		// (no DXGI debug layer installed)
+			return false;
+		Microsoft::WRL::ComPtr<IDXGIFactory6> factory6;
+		Microsoft::WRL::ComPtr<IDXGIFactory5> factory5;
+		Microsoft::WRL::ComPtr<IDXGIFactory4> factory4;
+		Microsoft::WRL::ComPtr<IDXGIFactory3> factory3;
+		version = SUCCEEDED(factory.As(&factory6)) ? "DXGI 1.6" : SUCCEEDED(factory.As(&factory5)) ? "DXGI 1.5"
+			: SUCCEEDED(factory.As(&factory4)) ? "DXGI 1.4" : SUCCEEDED(factory.As(&factory3)) ? "DXGI 1.3" : "DXGI 1.2";
+		return true;
+	}
+
+	Microsoft::WRL::ComPtr<IDXGIAdapter1> pickAdapter(IDXGIFactory2* factory)
+	{
+		Microsoft::WRL::ComPtr<IDXGIFactory6> factory6;
+		Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+		if (SUCCEEDED(factory->QueryInterface(IID_PPV_ARGS(&factory6))))
+			factory6->EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter));
+		return adapter;		// (null: the default adapter, as EnumAdapters1's first)
+	}
+
+	bool supportsTearing(IDXGIFactory2* factory)
+	{
+		Microsoft::WRL::ComPtr<IDXGIFactory5> factory5;
+		BOOL allowed = FALSE;
+		return SUCCEEDED(factory->QueryInterface(IID_PPV_ARGS(&factory5)))
+			&& SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allowed, sizeof(allowed))) && allowed;
+	}
+
+	bool supportsRootSignature11(ID3D12Device* device)
+	{
+		D3D12_FEATURE_DATA_ROOT_SIGNATURE data = { D3D_ROOT_SIGNATURE_VERSION_1_1 };
+		return SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_ROOT_SIGNATURE, &data, sizeof(data)))
+			&& data.HighestVersion >= D3D_ROOT_SIGNATURE_VERSION_1_1;
+	}
+
+	HRESULT createRootSignature(ID3D12Device* device, const D3D12_ROOT_SIGNATURE_DESC& desc, bool version11,
+		Microsoft::WRL::ComPtr<ID3D12RootSignature>& signature)
+	{
+		D3D12_VERSIONED_ROOT_SIGNATURE_DESC versioned = {};
+		std::vector<D3D12_ROOT_PARAMETER1> parameters;
+		std::vector<std::vector<D3D12_DESCRIPTOR_RANGE1>> ranges;
+		if (version11)
+		{
+			// The same layout in 1.1's structures (flags none: 1.1's defaults)
+			for (UINT i = 0; i < desc.NumParameters; ++i)
+			{
+				const D3D12_ROOT_PARAMETER& from = desc.pParameters[i];
+				D3D12_ROOT_PARAMETER1 to = {};
+				to.ParameterType = from.ParameterType;
+				to.ShaderVisibility = from.ShaderVisibility;
+				if (from.ParameterType == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE)
+				{
+					std::vector<D3D12_DESCRIPTOR_RANGE1>& table = ranges.emplace_back();
+					for (UINT r = 0; r < from.DescriptorTable.NumDescriptorRanges; ++r)
+					{
+						const D3D12_DESCRIPTOR_RANGE& range = from.DescriptorTable.pDescriptorRanges[r];
+						table.push_back({ range.RangeType, range.NumDescriptors, range.BaseShaderRegister, range.RegisterSpace,
+							D3D12_DESCRIPTOR_RANGE_FLAG_NONE, range.OffsetInDescriptorsFromTableStart });
+					}
+				}
+				else if (from.ParameterType == D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS)
+					to.Constants = from.Constants;
+				else
+					to.Descriptor = { from.Descriptor.ShaderRegister, from.Descriptor.RegisterSpace, D3D12_ROOT_DESCRIPTOR_FLAG_NONE };
+				parameters.push_back(to);
+			}
+			size_t table = 0;
+			for (size_t i = 0; i < parameters.size(); ++i)
+			{
+				if (parameters[i].ParameterType == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE)
+				{
+					parameters[i].DescriptorTable = { UINT(ranges[table].size()), ranges[table].data() };
+					++table;
+				}
+			}
+			versioned.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+			versioned.Desc_1_1 = { UINT(parameters.size()), parameters.data(), desc.NumStaticSamplers, desc.pStaticSamplers, desc.Flags };
+		}
+		else
+		{
+			versioned.Version = D3D_ROOT_SIGNATURE_VERSION_1_0;
+			versioned.Desc_1_0 = desc;
+		}
+		Microsoft::WRL::ComPtr<ID3DBlob> serialized, errors;
+		HRESULT result = D3D12SerializeVersionedRootSignature(&versioned, &serialized, &errors);
+		if (SUCCEEDED(result))
+			result = device->CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(), IID_PPV_ARGS(&signature));
+		return result;
 	}
 
 	void* getWindowHwnd(SDL_Window* window)

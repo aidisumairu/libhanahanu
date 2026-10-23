@@ -1,6 +1,9 @@
 /*
-*	The "d3d12" backend (Direct3D 12, feature level 11.0 or later; Windows 10 and later): the same design as the vulkan
-*	backend. A flip-model swap chain on the window's HWND; the game's image uploaded to a texture (B8G8R8A8, alpha forced
+*	The "d3d12" backend (Direct3D 12; Windows 10 and later), following docs/GRAPHICS_BACKENDS.md 5: feature level 11_0 and
+*	Shader Model 6.0 the floor (its shaders DXIL 6.0, compiled at build time), the device's level, shader model, root
+*	signature version, binding tier and barriers queried into BackendCaps (logged); the inbox runtime (the Agility SDK:
+*	not yet, a dependency to decide). The same design as the vulkan backend. A flip-model swap chain on the window's HWND
+*	(tearing without V-Sync where allowed, a frame-latency waitable object); the game's image uploaded to a texture (B8G8R8A8, alpha forced
 *	to one by the view) and drawn with the presentation shader (D3dCommon.h, shaders/present_rules.hlsl; its constants as
 *	root constants, its two textures as a descriptor table, its samplers static), the overlay over it; the dev UI through
 *	ImGui's DX12 backend, its textures' descriptors from the backend's shader-visible heap.
@@ -72,6 +75,10 @@ namespace hanahanu::platform::gpu
 		void setGameTexture(ID3D12Resource* texture, int width, int height);	// null: the uploaded image again
 		void releaseLater(Microsoft::WRL::ComPtr<IUnknown> object);		// after the current frame is done on the GPU
 		void waitForGpu();
+		// The frame being recorded: its slot (0 … FRAME_COUNT − 1) and the presents so far. When the number changes, the
+		// slot's previous frame is done on the GPU: what the extension keeps per slot is free again
+		int getFrameSlot() const						{ return mFrame; }
+		uint64 getFrameNumber() const					{ return mPresented; }
 
 	private:
 		struct Texture
@@ -113,6 +120,8 @@ namespace hanahanu::platform::gpu
 		bool mVSync = true;
 		std::string mDescription;
 		Microsoft::WRL::ComPtr<IDXGIFactory4> mFactory;
+		UINT mSwapFlags = 0;					// the swap chain's (ResizeBuffers takes them again)
+		void* mFrameLatency = nullptr;			// HANDLE: the swap chain's frame-latency waitable object
 		Microsoft::WRL::ComPtr<ID3D12Device> mDevice;
 		Microsoft::WRL::ComPtr<ID3D12InfoQueue> mInfoQueue;		// the debug layer's messages (HANAHANU_D3D_DEBUG)
 		Microsoft::WRL::ComPtr<ID3D12CommandQueue> mQueue;
@@ -122,6 +131,7 @@ namespace hanahanu::platform::gpu
 		uint64 mFenceValue = 0;
 		std::array<Frame, FRAME_COUNT> mFrames;
 		int mFrame = 0;
+		uint64 mPresented = 0;
 		bool mRecording = false;
 
 		static constexpr UINT BUFFER_COUNT = 2;

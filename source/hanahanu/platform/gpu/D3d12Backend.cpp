@@ -18,7 +18,15 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <d3d12sdklayers.h>
 #include <format>
+
+
+namespace
+{
+	#include "hanahanu/platform/gpu/d3d_present_vs_dxil.h"
+	#include "hanahanu/platform/gpu/d3d_present_ps_dxil.h"
+}
 
 
 namespace hanahanu::platform::gpu
@@ -67,21 +75,83 @@ namespace hanahanu::platform::gpu
 		if (nullptr == hwnd)
 			return fail("the window has no HWND", E_FAIL);
 
+		// The debug layer in Debug builds (docs/GRAPHICS_BACKENDS.md 2.5), when Windows' Graphics Tools are installed
 		HRESULT result = S_OK;
-		if (nullptr != SDL_getenv("HANAHANU_D3D_DEBUG"))		// the debug layer (Windows' Graphics Tools)
+		if (wantDebugLayer())
 		{
 			ComPtr<ID3D12Debug> debug;
 			if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug))))
 				debug->EnableDebugLayer();
+			else
+				HANAHANU_LOG_WARNING("d3d12 backend: no debug layer (Windows' Graphics Tools aren't installed)");
 		}
-		if (FAILED(result = CreateDXGIFactory1(IID_PPV_ARGS(&mFactory))))
+
+		// The factory and the adapter (the high-performance one where DXGI 1.6 can say); the device at the floor, feature
+		// level 11_0 (docs/GRAPHICS_BACKENDS.md 1, 5.2)
+		ComPtr<IDXGIFactory2> factory;
+		std::string dxgi;
+		if (!createFactory(factory, dxgi) || FAILED(result = factory.As(&mFactory)))
 			return fail("no DXGI 1.4 factory", result);
-		if (FAILED(result = D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&mDevice))))
+		const ComPtr<IDXGIAdapter1> preferred = pickAdapter(factory.Get());
+		if (FAILED(result = D3D12CreateDevice(preferred.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&mDevice))))
 			return fail("can't create the device", result);
 		if (SUCCEEDED(mDevice.As(&mInfoQueue)))		// (only with the debug layer)
+		{
+			// Not reported: clearing to a colour the render target wasn't made for (a performance hint; the engines clear
+			// to colours of their own, e.g. a level's fog)
+			D3D12_MESSAGE_ID hidden[] = { D3D12_MESSAGE_ID_CLEARRENDERTARGETVIEW_MISMATCHINGCLEARVALUE };
+			D3D12_INFO_QUEUE_FILTER filter = {};
+			filter.DenyList.NumIDs = UINT(std::size(hidden));
+			filter.DenyList.pIDList = hidden;
+			mInfoQueue->AddStorageFilterEntries(&filter);
 			HANAHANU_LOG_INFO("d3d12 backend: the debug layer is on, its messages logged at each present");
+		}
 		ComPtr<IDXGIAdapter1> adapter;
 		mFactory->EnumAdapterByLuid(mDevice->GetAdapterLuid(), IID_PPV_ARGS(&adapter));
+
+		// The capabilities (docs/GRAPHICS_BACKENDS.md 2.1, 5.2, 5.3): the highest device interface, the feature level, the
+		// shader model (asked for the newest the headers know; the runtime lowers it), the root signature version, the
+		// binding tier, enhanced barriers. The code's paths today are the floor's (legacy barriers, descriptor tables): the
+		// tier says what the device could take
+		ComPtr<ID3D12Device1> device1;
+		ComPtr<ID3D12Device5> device5;
+		ComPtr<ID3D12Device10> device10;
+		const int interfaceVersion = SUCCEEDED(mDevice.As(&device10)) ? 10 : SUCCEEDED(mDevice.As(&device5)) ? 5
+			: SUCCEEDED(mDevice.As(&device1)) ? 1 : 0;
+		static constexpr D3D_FEATURE_LEVEL LEVELS[] = { D3D_FEATURE_LEVEL_12_2, D3D_FEATURE_LEVEL_12_1, D3D_FEATURE_LEVEL_12_0,
+			D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
+		D3D12_FEATURE_DATA_FEATURE_LEVELS levels = { UINT(std::size(LEVELS)), LEVELS, D3D_FEATURE_LEVEL_11_0 };
+		mDevice->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &levels, sizeof(levels));
+		D3D12_FEATURE_DATA_SHADER_MODEL shaderModel = { D3D_HIGHEST_SHADER_MODEL };
+		if (FAILED(mDevice->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shaderModel, sizeof(shaderModel))))
+			shaderModel.HighestShaderModel = D3D_SHADER_MODEL_6_0;
+		D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
+		mDevice->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options));
+		D3D12_FEATURE_DATA_D3D12_OPTIONS12 options12 = {};
+		const bool enhancedBarriers = SUCCEEDED(mDevice->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, &options12, sizeof(options12)))
+			&& options12.EnhancedBarriersSupported;
+		BackendCaps caps;
+		caps.mComputeShaders = true;
+		caps.mTimelineSync = true;										// (ID3D12Fence)
+		caps.mPersistentMapping = true;									// (upload heaps stay mapped)
+		caps.mRootSignature11 = supportsRootSignature11(mDevice.Get());
+		caps.mResourceBindingTier = uint32(options.ResourceBindingTier);
+		caps.mBindless = shaderModel.HighestShaderModel >= D3D_SHADER_MODEL_6_6 && options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_3;
+		caps.mEnhancedBarriers = enhancedBarriers;
+		caps.mTearing = supportsTearing(factory.Get());
+		caps.mShaderModel = uint32(shaderModel.HighestShaderModel);
+		caps.mTier = (caps.mBindless && caps.mEnhancedBarriers && levels.MaxSupportedFeatureLevel >= D3D_FEATURE_LEVEL_12_2) ? Tier::Modern
+			: (caps.mRootSignature11 && options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_2) ? Tier::Mid : Tier::Floor;
+		const D3D_FEATURE_LEVEL level = levels.MaxSupportedFeatureLevel;
+		caps.mApi = std::format("feature level {}_{}, ID3D12Device{}, {}, inbox runtime", (int(level) >> 12) & 0xf, (int(level) >> 8) & 0xf,
+			(interfaceVersion > 0) ? std::to_string(interfaceVersion) : "", dxgi);
+		BackendCaps floor;					// feature level 11_0, Shader Model 6.0, binding tier 1, the inbox runtime
+		floor.mComputeShaders = true;
+		floor.mTimelineSync = true;
+		floor.mPersistentMapping = true;
+		floor.mShaderModel = 0x60;
+		floor.mResourceBindingTier = 1;
+		setCaps(std::move(caps), std::move(floor));
 
 		D3D12_COMMAND_QUEUE_DESC queue = {};
 		queue.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
@@ -101,17 +171,22 @@ namespace hanahanu::platform::gpu
 		if (nullptr == mFenceEvent)
 			return fail("can't create the fence's event", HRESULT_FROM_WIN32(GetLastError()));
 
+		// The swap chain: flip model (docs/GRAPHICS_BACKENDS.md 4.2); tearing allowed without V-Sync where supported; a
+		// frame-latency waitable object (present() waits on it, timed)
 		DXGI_SWAP_CHAIN_DESC1 desc = {};
 		desc.Format = FORMAT;
 		desc.SampleDesc.Count = 1;
 		desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
 		desc.BufferCount = BUFFER_COUNT;
 		desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+		mSwapFlags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | (mCaps.mTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
+		desc.Flags = mSwapFlags;
 		ComPtr<IDXGISwapChain1> swapChain;
 		if (FAILED(result = mFactory->CreateSwapChainForHwnd(mQueue.Get(), hwnd, &desc, nullptr, nullptr, &swapChain))
 			|| FAILED(result = swapChain.As(&mSwapChain)))
 			return fail("can't create the swap chain", result);
 		mFactory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);		// (fullscreen is the window's, borderless)
+		mFrameLatency = mSwapChain->GetFrameLatencyWaitableObject();
 
 		D3D12_DESCRIPTOR_HEAP_DESC targets = { D3D12_DESCRIPTOR_HEAP_TYPE_RTV, BUFFER_COUNT, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0 };
 		D3D12_DESCRIPTOR_HEAP_DESC views = { D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, VIEW_COUNT, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0 };
@@ -129,13 +204,8 @@ namespace hanahanu::platform::gpu
 		createView(nullptr, none, false);
 
 		// The presentation: root constants (b0), the two textures (t0, t1), static nearest and linear samplers (s0, s1); its
-		// one pipeline made here (timed: none is made while drawing)
+		// one pipeline made here, from the shaders compiled at build time (none is made while drawing)
 		const auto started = std::chrono::steady_clock::now();
-		ComPtr<ID3DBlob> vertex, pixel;
-		std::string error;
-		if (!compilePresentShaders(vertex, pixel, &error))
-			return fail(error, E_FAIL);
-		const double compileMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 		D3D12_DESCRIPTOR_RANGE range = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 0 };
 		D3D12_ROOT_PARAMETER parameters[2] = {};
 		parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
@@ -154,16 +224,14 @@ namespace hanahanu::platform::gpu
 			samplers[i].ShaderRegister = i;
 			samplers[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 		}
-		D3D12_ROOT_SIGNATURE_DESC signature = { 2, parameters, 2, samplers, D3D12_ROOT_SIGNATURE_FLAG_NONE };
-		ComPtr<ID3DBlob> serialized, errors;
-		if (FAILED(result = D3D12SerializeRootSignature(&signature, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &errors))
-			|| FAILED(result = mDevice->CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(), IID_PPV_ARGS(&mRootSignature))))
+		const D3D12_ROOT_SIGNATURE_DESC signature = { 2, parameters, 2, samplers, D3D12_ROOT_SIGNATURE_FLAG_NONE };
+		if (FAILED(result = createRootSignature(mDevice.Get(), signature, mCaps.mRootSignature11, mRootSignature)))
 			return fail("can't create the root signature", result);
 
 		D3D12_GRAPHICS_PIPELINE_STATE_DESC pipeline = {};
 		pipeline.pRootSignature = mRootSignature.Get();
-		pipeline.VS = { vertex->GetBufferPointer(), vertex->GetBufferSize() };
-		pipeline.PS = { pixel->GetBufferPointer(), pixel->GetBufferSize() };
+		pipeline.VS = { D3D_PRESENT_VS_DXIL, sizeof(D3D_PRESENT_VS_DXIL) };		// (DXIL, Shader Model 6.0: the floor)
+		pipeline.PS = { D3D_PRESENT_PS_DXIL, sizeof(D3D_PRESENT_PS_DXIL) };
 		pipeline.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
 		pipeline.SampleMask = UINT_MAX;
 		pipeline.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
@@ -175,8 +243,10 @@ namespace hanahanu::platform::gpu
 		pipeline.SampleDesc.Count = 1;
 		if (FAILED(result = mDevice->CreateGraphicsPipelineState(&pipeline, IID_PPV_ARGS(&mPipeline))))
 			return fail("can't create the presentation's pipeline", result);
-		HANAHANU_LOG_INFO("d3d12 backend: the presentation's shaders compiled in {:.1f} ms, its root signature and pipeline made in {:.1f} ms",
-			compileMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() - compileMs);
+		setDebugName(mRootSignature.Get(), "present root signature");
+		setDebugName(mPipeline.Get(), "present pipeline");
+		HANAHANU_LOG_INFO("d3d12 backend: the presentation's root signature and pipeline made in {:.1f} ms",
+			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
 
 		// GPU time (not every queue has timestamps: then not measured)
 		D3D12_QUERY_HEAP_DESC queries = { D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 2 * FRAME_COUNT, 0 };
@@ -191,6 +261,9 @@ namespace hanahanu::platform::gpu
 			mQueryReadback.Reset();
 		}
 
+		setDebugName(mQueue.Get(), "direct queue");
+		setDebugName(mList.Get(), "frame command list");
+		setDebugName(mShaderHeap.Get(), "shader-visible views");
 		mDescription = std::format("Direct3D 12 ({})", getAdapterName(adapter.Get()));
 		return updateTargets();
 	}
@@ -209,6 +282,7 @@ namespace hanahanu::platform::gpu
 		for (Frame& frame : mFrames)
 			frame = {};
 		mFrame = 0;
+		mPresented = 0;
 		mDevTextures.clear();
 		mFreeDescriptors.clear();
 		mGameTexture.Reset();
@@ -231,6 +305,11 @@ namespace hanahanu::platform::gpu
 		mTargetHeap.Reset();
 		mTargetWidth = mTargetHeight = 0;
 		mSwapChain.Reset();
+		if (nullptr != mFrameLatency)
+			CloseHandle(mFrameLatency);
+		mFrameLatency = nullptr;
+		mSwapFlags = 0;
+		mCaps = {};
 		if (nullptr != mFenceEvent)
 			CloseHandle(mFenceEvent);
 		mFenceEvent = nullptr;
@@ -348,7 +427,7 @@ namespace hanahanu::platform::gpu
 		waitForGpu();
 		for (auto& buffer : mBuffers)
 			buffer.Reset();
-		HRESULT result = mSwapChain->ResizeBuffers(0, UINT(width), UINT(height), DXGI_FORMAT_UNKNOWN, 0);
+		HRESULT result = mSwapChain->ResizeBuffers(0, UINT(width), UINT(height), DXGI_FORMAT_UNKNOWN, mSwapFlags);
 		D3D12_CPU_DESCRIPTOR_HANDLE handle = mTargetHeap->GetCPUDescriptorHandleForHeapStart();
 		for (UINT i = 0; i < BUFFER_COUNT && SUCCEEDED(result); ++i, handle.ptr += mTargetSize)
 		{
@@ -596,13 +675,23 @@ namespace hanahanu::platform::gpu
 		}
 		submit();
 		logDebugMessages<D3D12_MESSAGE>(mInfoQueue.Get(), "d3d12");
-		const HRESULT result = mSwapChain->Present(mVSync ? 1 : 0, 0);
+		// Without V-Sync: tearing where allowed (docs/GRAPHICS_BACKENDS.md 4.2)
+		const bool tearing = !mVSync && (mSwapFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0;
+		const HRESULT result = mSwapChain->Present(mVSync ? 1 : 0, tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
 		if (result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET)
 			HANAHANU_LOG_WARNING("d3d12 backend: the device was lost (0x{:08x})", uint32(mDevice->GetDeviceRemovedReason()));
 		mQueue->Signal(mFence.Get(), ++mFenceValue);
 		frame.mFenceValue = mFenceValue;
 		mFrame = (mFrame + 1) % FRAME_COUNT;
+		++mPresented;
 		finishFrame(mFrames[size_t(mFrame)]);		// (the frame two before: its allocator and upload buffer free again)
+		// Until the swap chain can take the next frame (the frame-latency waitable object): part of the CPU's wait
+		if (nullptr != mFrameLatency)
+		{
+			const auto started = std::chrono::steady_clock::now();
+			WaitForSingleObjectEx(mFrameLatency, 1000, TRUE);
+			mWaitMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+		}
 		mCpuWaitMs = mWaitMs;
 		mWaitMs = 0.0;
 	}

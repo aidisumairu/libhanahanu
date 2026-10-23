@@ -62,6 +62,33 @@ namespace hanahanu::platform::gpu
 	// Changes with each backend destroyed: a texture made by a backend of an older generation is gone
 	uint32 getGeneration();
 
+	// What a backend's device can do (docs/GRAPHICS_BACKENDS.md 2.1): queried once when it starts, from real queries (never
+	// guessed from a version), with the tier derived from them; code picks its path from these, never from version checks
+	// of its own. Logged at the start. HANAHANU_FORCE_FLOOR in the environment caps every backend to its floor (the tier
+	// and the optional features off) so the floor paths are run and tested
+	enum class Tier : uint8 { Floor, Mid, Modern, Cutting };
+	struct BackendCaps
+	{
+		Tier mTier = Tier::Floor;
+		std::string mApi = "not queried yet";	// what was found, e.g. "feature level 11_1, ID3D11Device5, DXGI 1.6"
+		bool mForcedFloor = false;				// HANAHANU_FORCE_FLOOR capped it
+		// Feature bits (each from a query; false where a backend has no such thing or doesn't use it yet)
+		bool mComputeShaders = false;
+		bool mTimelineSync = false;				// timeline semaphores / D3D12 fences / D3D11.3 fences / GL sync objects
+		bool mPersistentMapping = false;
+		bool mBindless = false;
+		bool mEnhancedBarriers = false;			// D3D12 enhanced barriers / Vulkan synchronization2
+		bool mDynamicRendering = false;
+		bool mTearing = false;					// presenting without V-Sync may tear (DXGI ALLOW_TEARING; Vulkan IMMEDIATE)
+		bool mConstantBufferOffsets = false;	// D3D11.1 *SetConstantBuffers1 with offsets, dynamic constant buffers mapped without overwrite
+		bool mRootSignature11 = false;			// D3D12 root signature 1.1
+		uint32 mShaderModel = 0;				// D3D: 0x50 for 5.0, 0x60 for 6.0 …; Vulkan / GL: the SPIR-V / GLSL version used
+		uint32 mResourceBindingTier = 0;		// D3D12
+	};
+	const char* getTierName(Tier tier);
+	std::string describeCaps(const BackendCaps& caps);		// one line for the log
+	bool isFloorForced();									// HANAHANU_FORCE_FLOOR set
+
 	// An engine's own drawing on a backend; destroyed with the backend, before its device goes
 	class BackendExtension
 	{
@@ -96,6 +123,9 @@ namespace hanahanu::platform::gpu
 		BackendExtension* getExtension() const							{ return mExtension.get(); }
 		void setExtension(std::unique_ptr<BackendExtension> extension)	{ mExtension = std::move(extension); }
 
+		// What the device can do (BackendCaps; a backend that queries nothing yet reports its floor)
+		const BackendCaps& getCaps() const							{ return mCaps; }
+
 		// Drawn over the game's image at its size (alpha in the top byte; on-screen messages); null: none
 		virtual void uploadOverlay(const Framebuffer* overlay)			{ (void)overlay; }
 
@@ -119,6 +149,10 @@ namespace hanahanu::platform::gpu
 
 	protected:
 		void destroyExtension()											{ mExtension.reset(); }	// first in destroy()
+		// The backend's create(): its queries' results with the tier derived, and what its floor has (the API's version
+		// matrix floor: e.g. D3D12's fences); with HANAHANU_FORCE_FLOOR, the floor's
+		void setCaps(BackendCaps caps, BackendCaps floor);
+		BackendCaps mCaps;
 
 	private:
 		std::unique_ptr<BackendExtension> mExtension;

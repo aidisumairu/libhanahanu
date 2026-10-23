@@ -1,6 +1,7 @@
 /*
-*	The "d3d11" backend (Direct3D 11, feature level 10.0 or later; Windows only): the same design as the opengl
-*	backend. A flip-model swap chain on the window's HWND; the game's image (0x00RRGGBB: B8G8R8X8) uploaded to a texture
+*	The "d3d11" backend (Direct3D 11; Windows only), following docs/GRAPHICS_BACKENDS.md 4: feature level 11_0 the floor,
+*	11_1 and the newest interfaces where present (BackendCaps, logged); the same design as the opengl backend. A flip-model
+*	swap chain on the window's HWND (tearing without V-Sync where allowed, a frame-latency waitable object); the game's image (0x00RRGGBB: B8G8R8X8) uploaded to a texture
 *	and drawn with the presentation shader (D3dCommon.h, shaders/present_rules.hlsl), the overlay (B8G8R8A8) over it;
 *	the dev UI through ImGui's DX11 backend, the dev panels' textures as shader resource views (ImGui's texture ids).
 *	An engine's extension draws with the device and the immediate context (getDevice, getContext) and presents its own
@@ -43,6 +44,7 @@ namespace hanahanu::platform::gpu
 
 		void uploadOverlay(const Framebuffer* overlay) override;
 		double getGpuMs() const override				{ return mGpuMs; }
+		double getCpuWaitMs() const override			{ return mCpuWaitMs; }
 
 		bool startImGui() override;
 		void stopImGui() override;
@@ -83,7 +85,8 @@ namespace hanahanu::platform::gpu
 		Microsoft::WRL::ComPtr<ID3D11RenderTargetView> mTarget;
 		int mTargetWidth = 0;
 		int mTargetHeight = 0;
-		bool mFlip = true;					// a flip-model swap chain (else the older blit model)
+		UINT mSwapFlags = 0;				// the swap chain's (ResizeBuffers takes them again)
+		void* mFrameLatency = nullptr;		// HANDLE: the swap chain's frame-latency waitable object
 		bool mVSync = true;
 		std::string mDescription;
 
@@ -114,6 +117,7 @@ namespace hanahanu::platform::gpu
 		int mTimingNext = 0;
 		int mTimingActive = -1;
 		double mGpuMs = -1.0;
+		double mCpuWaitMs = -1.0;
 	};
 
 }

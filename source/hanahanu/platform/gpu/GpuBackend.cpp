@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <format>
+#include <string_view>
 
 
 namespace hanahanu::platform::gpu
@@ -95,6 +97,48 @@ namespace hanahanu::platform::gpu
 		rect.mX = std::floor((outputWidth - rect.mWidth) * 0.5f);
 		rect.mY = std::floor((outputHeight - rect.mHeight) * 0.5f);
 		return rect;
+	}
+
+	const char* getTierName(Tier tier)
+	{
+		static const char* const NAMES[4] = { "floor", "mid", "modern", "cutting" };
+		return NAMES[size_t(tier) & 3];
+	}
+
+	bool isFloorForced()
+	{
+		const char* const value = SDL_getenv("HANAHANU_FORCE_FLOOR");
+		return nullptr != value && value[0] != 0 && std::string_view(value) != "0";
+	}
+
+	std::string describeCaps(const BackendCaps& caps)
+	{
+		std::string text = std::string("tier ") + getTierName(caps.mTier) + (caps.mForcedFloor ? " (forced)" : "") + "; " + caps.mApi;
+		const std::pair<const char*, bool> bits[] = { { "compute", caps.mComputeShaders }, { "timeline-sync", caps.mTimelineSync },
+			{ "persistent-mapping", caps.mPersistentMapping }, { "bindless", caps.mBindless }, { "enhanced-barriers", caps.mEnhancedBarriers },
+			{ "dynamic-rendering", caps.mDynamicRendering }, { "tearing", caps.mTearing }, { "cb-offsets", caps.mConstantBufferOffsets },
+			{ "root-signature-1.1", caps.mRootSignature11 } };
+		text += "; features:";
+		for (const auto& [name, on] : bits)
+			text += std::string(" ") + (on ? "+" : "-") + name;
+		if (caps.mShaderModel != 0)
+			text += std::format("; shader model {}.{}", caps.mShaderModel >> 4, caps.mShaderModel & 0xf);
+		if (caps.mResourceBindingTier != 0)
+			text += std::format("; resource binding tier {}", caps.mResourceBindingTier);
+		return text;
+	}
+
+	void GpuBackend::setCaps(BackendCaps caps, BackendCaps floor)
+	{
+		if (isFloorForced())
+		{
+			// What the floor has, the rest off: the paths without them run
+			floor.mTier = Tier::Floor;
+			floor.mApi = caps.mApi;
+			floor.mForcedFloor = true;
+			caps = std::move(floor);
+		}
+		mCaps = std::move(caps);
 	}
 
 	uint32 getGeneration()

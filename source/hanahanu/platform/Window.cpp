@@ -87,6 +87,7 @@ namespace hanahanu::platform
 				if (*type != requested)
 					HANAHANU_LOG_WARNING("Graphics backend {} instead of {}", gpu::getBackendName(*type), gpu::getBackendName(requested));
 				HANAHANU_LOG_INFO("Graphics backend: {}, {}", gpu::getBackendName(*type), mBackend->getDescription());
+				HANAHANU_LOG_INFO("Graphics backend {} caps: {}", gpu::getBackendName(*type), gpu::describeCaps(mBackend->getCaps()));
 				return true;
 			}
 		}
