@@ -50,7 +50,7 @@ if (WIN32)
 		OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/hanahanu/platform/gpu")
 endif()
 hanahanu_target_options(hanahanu_platform)
-target_link_libraries(hanahanu_platform PUBLIC hanahanu::core SDL3::SDL3 PRIVATE hanahanu::imgui hanahanu::vulkan_headers)
+target_link_libraries(hanahanu_platform PUBLIC hanahanu::core SDL3::SDL3 hanahanu::vma PRIVATE hanahanu::imgui hanahanu::vulkan_headers)
 
 # The shared GLSL rules (gpu/shaders/present_rules.glsl; also in the vulkan backend's SPIR-V) as C++
 # strings for the opengl backends: generated into the build folder, again when a file changes

@@ -1,5 +1,5 @@
 /*
-*	The "vulkan" backend (Vulkan 1.1): the same design as the opengl backend. The game's image presented by the present
+*	The "vulkan" backend (floor Vulkan 1.1, written against 1.3): the same design as the opengl backend. The game's image presented by the present
 *	pass (shaders/vulkan_present.frag: scaling, aspect, the filters, the overlay) into the swapchain image, the dev UI
 *	over it (ImGui's Vulkan backend). The API loaded at run time (VulkanFunctions.h); the SPIR-V committed
 *	(shaders/spirv/, cmake/HanahanuVulkan.cmake). An engine's extension draws with the device through the "For an
@@ -9,12 +9,18 @@
 *	present()), its staging buffer and its fence; uploads during the present pass (the dev panels' images, made while
 *	the dev UI is built) go to the slot's upload command buffer, submitted just before it. Images the GPU reads are re-made (after waiting for the device) only
 *	when they must grow or change size.
+*
+*	Capabilities (docs/GRAPHICS_BACKENDS.md 6): the version used is the lower of the instance's (1.3) and the device's;
+*	features queried with vkGetPhysicalDeviceFeatures2 and enabled only where used (dynamic rendering: core on 1.3,
+*	VK_KHR_dynamic_rendering on 1.2; for an extension's drawing). Memory through VulkanMemoryAllocator (getAllocator).
 */
 
 #pragma once
 
 #include "hanahanu/platform/gpu/GpuBackend.h"
 #include "hanahanu/platform/gpu/VulkanFunctions.h"
+
+#include "vk_mem_alloc.h"
 
 #include <array>
 #include <unordered_map>
@@ -61,7 +67,7 @@ namespace hanahanu::platform::gpu
 		struct Texture
 		{
 			VkImage mImage = VK_NULL_HANDLE;
-			VkDeviceMemory mMemory = VK_NULL_HANDLE;
+			VmaAllocation mAllocation = nullptr;
 			VkImageView mView = VK_NULL_HANDLE;
 			VkFormat mFormat = VK_FORMAT_UNDEFINED;
 			int mWidth = 0;
@@ -72,7 +78,7 @@ namespace hanahanu::platform::gpu
 		struct Buffer
 		{
 			VkBuffer mBuffer = VK_NULL_HANDLE;
-			VkDeviceMemory mMemory = VK_NULL_HANDLE;
+			VmaAllocation mAllocation = nullptr;
 			uint8* mMapped = nullptr;
 			VkDeviceSize mSize = 0;
 		};
@@ -83,8 +89,8 @@ namespace hanahanu::platform::gpu
 		VulkanFunctions& getVk()						{ return mVk; }
 		VkDevice getDevice() const						{ return mDevice; }
 		VkPhysicalDevice getPhysicalDevice() const		{ return mPhysicalDevice; }
-		// A memory type of `typeBits` with these properties; UINT32_MAX if none (an extension's own images and buffers)
-		uint32 findMemoryType(uint32 typeBits, VkMemoryPropertyFlags properties) const;
+		// An extension's own images and buffers: vmaCreateImage / vmaCreateBuffer on it
+		VmaAllocator getAllocator() const				{ return mAllocator; }
 		VkSampler getNearestSampler() const				{ return mNearest; }
 		bool isInPresentPass() const					{ return mInPresentPass; }
 		VkShaderModule createShaderModule(const uint32_t* code, size_t size);
@@ -140,8 +146,8 @@ namespace hanahanu::platform::gpu
 		VkInstance mInstance = VK_NULL_HANDLE;
 		VkSurfaceKHR mSurface = VK_NULL_HANDLE;
 		VkPhysicalDevice mPhysicalDevice = VK_NULL_HANDLE;
-		VkPhysicalDeviceMemoryProperties mMemoryProperties = {};
 		VkDevice mDevice = VK_NULL_HANDLE;
+		VmaAllocator mAllocator = nullptr;
 		uint32 mQueueFamily = 0;
 		VkQueue mQueue = VK_NULL_HANDLE;
 		VkCommandPool mCommandPool = VK_NULL_HANDLE;

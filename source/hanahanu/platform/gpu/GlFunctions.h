@@ -78,6 +78,17 @@ namespace hanahanu::platform::gpu
 	inline constexpr GLenum GL_VENDOR = 0x1F00;
 	inline constexpr GLenum GL_RENDERER = 0x1F01;
 	inline constexpr GLenum GL_VERSION = 0x1F02;
+	inline constexpr GLenum GL_EXTENSIONS = 0x1F03;
+	inline constexpr GLenum GL_MAJOR_VERSION = 0x821B;
+	inline constexpr GLenum GL_MINOR_VERSION = 0x821C;
+	inline constexpr GLenum GL_NUM_EXTENSIONS = 0x821D;
+	inline constexpr GLenum GL_CONTEXT_FLAGS = 0x821E;
+	inline constexpr GLint GL_CONTEXT_FLAG_DEBUG_BIT = 0x2;
+	inline constexpr GLenum GL_DEBUG_OUTPUT_SYNCHRONOUS = 0x8242;
+	inline constexpr GLenum GL_DEBUG_OUTPUT = 0x92E0;
+	inline constexpr GLenum GL_DEBUG_SEVERITY_HIGH = 0x9146;
+	inline constexpr GLenum GL_DEBUG_SEVERITY_MEDIUM = 0x9147;
+	inline constexpr GLenum GL_DEBUG_SEVERITY_LOW = 0x9148;
 	inline constexpr GLenum GL_NEAREST = 0x2600;
 	inline constexpr GLenum GL_LINEAR = 0x2601;
 	inline constexpr GLenum GL_LINEAR_MIPMAP_LINEAR = 0x2703;
@@ -170,8 +181,15 @@ namespace hanahanu::platform::gpu
 		X(DrawArrays, void, (GLenum mode, GLint first, GLsizei count)) 		X(DrawElements, void, (GLenum mode, GLsizei count, GLenum type, const void* indices)) 		X(Scissor, void, (GLint x, GLint y, GLsizei width, GLsizei height)) 		X(BlendFunc, void, (GLenum source, GLenum destination)) 		X(BlendEquation, void, (GLenum mode)) 		X(DepthFunc, void, (GLenum function)) 		X(DepthMask, void, (GLboolean flag)) 		X(CullFace, void, (GLenum mode)) 		X(FrontFace, void, (GLenum mode)) 		X(PolygonOffset, void, (GLfloat factor, GLfloat units)) 		X(GenBuffers, void, (GLsizei count, GLuint* buffers)) 		X(DeleteBuffers, void, (GLsizei count, const GLuint* buffers)) 		X(BindBuffer, void, (GLenum target, GLuint buffer)) 		X(BufferData, void, (GLenum target, ptrdiff_t size, const void* data, GLenum usage)) 		X(VertexAttribPointer, void, (GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride, const void* pointer)) 		X(EnableVertexAttribArray, void, (GLuint index)) 		X(GenRenderbuffers, void, (GLsizei count, GLuint* renderbuffers)) 		X(DeleteRenderbuffers, void, (GLsizei count, const GLuint* renderbuffers)) 		X(BindRenderbuffer, void, (GLenum target, GLuint renderbuffer)) 		X(RenderbufferStorage, void, (GLenum target, GLenum format, GLsizei width, GLsizei height)) 		X(FramebufferRenderbuffer, void, (GLenum target, GLenum attachment, GLenum renderbufferTarget, GLuint renderbuffer)) 		X(GenerateMipmap, void, (GLenum target)) 		X(Uniform1f, void, (GLint location, GLfloat x)) 		X(Uniform4f, void, (GLint location, GLfloat x, GLfloat y, GLfloat z, GLfloat w)) 		X(Uniform1iv, void, (GLint location, GLsizei count, const GLint* values)) 		X(UniformMatrix4fv, void, (GLint location, GLsizei count, GLboolean transpose, const GLfloat* values)) \
 		X(ReadPixels, void, (GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void* pixels))
 
-	// Optional: timer queries (OpenGL 3.3; not in OpenGL ES 3.0), null where missing
+	using GLDEBUGPROC = void (HANAHANU_GL_API*)(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length,
+		const GLchar* message, const void* user);
+
+	// Optional: timer queries (OpenGL 3.3; not in OpenGL ES 3.0), the version and extension queries, the debug output
+	// (OpenGL 4.3 / KHR_debug), null where missing
 	#define HANAHANU_GL_OPTIONAL_FUNCTIONS(X) \
+		X(GetIntegerv, void, (GLenum name, GLint* values)) \
+		X(GetStringi, const GLubyte*, (GLenum name, GLuint index)) \
+		X(DebugMessageCallback, void, (GLDEBUGPROC callback, const void* user)) \
 		X(GenQueries, void, (GLsizei count, GLuint* queries)) \
 		X(DeleteQueries, void, (GLsizei count, const GLuint* queries)) \
 		X(BeginQuery, void, (GLenum target, GLuint query)) \

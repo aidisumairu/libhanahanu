@@ -104,7 +104,7 @@ namespace hanahanu::platform::gpu
 		const char* name = SDL_GetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING);
 		application.pApplicationName = (nullptr != name) ? name : "libhanahanu";
 		application.pEngineName = "libhanahanu";
-		application.apiVersion = VK_API_VERSION_1_1;
+		application.apiVersion = VK_API_VERSION_1_3;		// (written against; a 1.1 loader takes any version)
 		VkInstanceCreateInfo instanceInfo { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
 		instanceInfo.pApplicationInfo = &application;
 		instanceInfo.enabledExtensionCount = extensionCount;
@@ -170,19 +170,81 @@ namespace hanahanu::platform::gpu
 			*outError = "no device with Vulkan 1.1, swapchains and a queue that presents to the window";
 			return false;
 		}
-		mVk.vkGetPhysicalDeviceMemoryProperties(mPhysicalDevice, &mMemoryProperties);
+
+		// The capabilities (docs/GRAPHICS_BACKENDS.md 2.1, 6.1 - 6.3): the version used, the features queried, the tier
+		const uint32 version = std::min<uint32>(VK_API_VERSION_1_3,
+			VK_MAKE_API_VERSION(0, VK_API_VERSION_MAJOR(chosen.apiVersion), VK_API_VERSION_MINOR(chosen.apiVersion), 0));
+		uint32 extensionTotal = 0;
+		mVk.vkEnumerateDeviceExtensionProperties(mPhysicalDevice, nullptr, &extensionTotal, nullptr);
+		std::vector<VkExtensionProperties> available(extensionTotal);
+		mVk.vkEnumerateDeviceExtensionProperties(mPhysicalDevice, nullptr, &extensionTotal, available.data());
+		const auto hasExtension = [&available](const char* name)
+		{
+			return std::any_of(available.begin(), available.end(), [name](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, name) == 0; });
+		};
+		VkPhysicalDeviceVulkan12Features features12 { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+		VkPhysicalDeviceVulkan13Features features13 { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
+		VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicRendering { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR };
+		VkPhysicalDeviceFeatures2 features { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+		// (each struct only where the device's version has it; the extension's on 1.2 only: it needs 1.2's render pass 2)
+		const bool dynamicRenderingExtension = version == VK_API_VERSION_1_2 && hasExtension(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
+		if (version >= VK_API_VERSION_1_2)
+			features.pNext = &features12;
+		if (version >= VK_API_VERSION_1_3)
+			features12.pNext = &features13;
+		else if (dynamicRenderingExtension)
+			features12.pNext = &dynamicRendering;
+		mVk.vkGetPhysicalDeviceFeatures2(mPhysicalDevice, &features);
+		uint32 modeCount = 0;
+		mVk.vkGetPhysicalDeviceSurfacePresentModesKHR(mPhysicalDevice, mSurface, &modeCount, nullptr);
+		std::vector<VkPresentModeKHR> modes(modeCount);
+		mVk.vkGetPhysicalDeviceSurfacePresentModesKHR(mPhysicalDevice, mSurface, &modeCount, modes.data());
+		BackendCaps caps;
+		caps.mDynamicRendering = (version >= VK_API_VERSION_1_3) ? features13.dynamicRendering == VK_TRUE
+			: dynamicRenderingExtension && dynamicRendering.dynamicRendering == VK_TRUE;
+		caps.mPersistentMapping = true;			// (host-visible memory, mapped once)
+		caps.mTearing = std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_IMMEDIATE_KHR) != modes.end();
+		caps.mShaderModel = 0x13;				// SPIR-V 1.3 (built for vulkan1.1)
+		// shortcut: timeline semaphores, synchronization2 and descriptor indexing are queried but not used (fences,
+		// vkCmdPipelineBarrier, descriptor sets: the floor's paths), so not set; Modern waits for them
+		caps.mTier = caps.mDynamicRendering ? Tier::Mid : Tier::Floor;
+		caps.mApi = std::format("Vulkan {}.{} used (instance 1.3, device {}.{}.{}); available: timeline semaphores {}, synchronization2 {}, "
+			"descriptor indexing {}", VK_API_VERSION_MAJOR(version), VK_API_VERSION_MINOR(version), VK_API_VERSION_MAJOR(chosen.apiVersion),
+			VK_API_VERSION_MINOR(chosen.apiVersion), VK_API_VERSION_PATCH(chosen.apiVersion), features12.timelineSemaphore ? "yes" : "no",
+			features13.synchronization2 ? "yes" : "no", features12.descriptorIndexing ? "yes" : "no");
+		BackendCaps floor;						// Vulkan 1.1: render passes, fences
+		floor.mPersistentMapping = true;
+		floor.mShaderModel = 0x13;
+		setCaps(std::move(caps), std::move(floor));
+
+		// Only what's used enabled
+		VkPhysicalDeviceVulkan13Features enable13 { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
+		VkPhysicalDeviceDynamicRenderingFeaturesKHR enableDynamicRendering { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR };
+		std::vector<const char*> deviceExtensions = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+		const void* enabled = nullptr;
+		if (mCaps.mDynamicRendering && version >= VK_API_VERSION_1_3)
+		{
+			enable13.dynamicRendering = VK_TRUE;
+			enabled = &enable13;
+		}
+		else if (mCaps.mDynamicRendering)
+		{
+			enableDynamicRendering.dynamicRendering = VK_TRUE;
+			enabled = &enableDynamicRendering;
+			deviceExtensions.push_back(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
+		}
 
 		const float priority = 1.0f;
 		VkDeviceQueueCreateInfo queueInfo { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
 		queueInfo.queueFamilyIndex = mQueueFamily;
 		queueInfo.queueCount = 1;
 		queueInfo.pQueuePriorities = &priority;
-		const char* deviceExtensions[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
 		VkDeviceCreateInfo deviceInfo { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
+		deviceInfo.pNext = enabled;
 		deviceInfo.queueCreateInfoCount = 1;
 		deviceInfo.pQueueCreateInfos = &queueInfo;
-		deviceInfo.enabledExtensionCount = 1;
-		deviceInfo.ppEnabledExtensionNames = deviceExtensions;
+		deviceInfo.enabledExtensionCount = uint32(deviceExtensions.size());
+		deviceInfo.ppEnabledExtensionNames = deviceExtensions.data();
 		if (const VkResult result = mVk.vkCreateDevice(mPhysicalDevice, &deviceInfo, nullptr, &mDevice); result != VK_SUCCESS)
 		{
 			*outError = fail("vkCreateDevice", result);
@@ -190,6 +252,24 @@ namespace hanahanu::platform::gpu
 		}
 		if (!mVk.loadDevice(mDevice, outError))
 			return false;
+		if (mCaps.mDynamicRendering)
+			mVk.loadOptionalDevice(mDevice, version >= VK_API_VERSION_1_3);
+
+		VmaVulkanFunctions allocatorFunctions {};
+		allocatorFunctions.vkGetInstanceProcAddr = mVk.vkGetInstanceProcAddr;
+		allocatorFunctions.vkGetDeviceProcAddr = mVk.vkGetDeviceProcAddr;
+		VmaAllocatorCreateInfo allocatorInfo {};
+		allocatorInfo.flags = VMA_ALLOCATOR_CREATE_EXTERNALLY_SYNCHRONIZED_BIT;		// (one thread draws)
+		allocatorInfo.physicalDevice = mPhysicalDevice;
+		allocatorInfo.device = mDevice;
+		allocatorInfo.instance = mInstance;
+		allocatorInfo.vulkanApiVersion = version;
+		allocatorInfo.pVulkanFunctions = &allocatorFunctions;
+		if (const VkResult result = vmaCreateAllocator(&allocatorInfo, &mAllocator); result != VK_SUCCESS)
+		{
+			*outError = fail("vmaCreateAllocator", result);
+			return false;
+		}
 		mVk.vkGetDeviceQueue(mDevice, mQueueFamily, 0, &mQueue);
 		// Timestamps, where the queue has them
 		uint32 familyTotal = 0;
@@ -600,6 +680,9 @@ namespace hanahanu::platform::gpu
 			mQueryPool = VK_NULL_HANDLE;
 			mTimed = {};
 			mGpuMs = -1.0;
+			if (nullptr != mAllocator)
+				vmaDestroyAllocator(mAllocator);
+			mAllocator = nullptr;
 			mVk.vkDestroyDevice(mDevice, nullptr);
 			advanceGeneration();
 		}
@@ -629,36 +712,25 @@ namespace hanahanu::platform::gpu
 		mWindow = nullptr;
 	}
 
-	uint32 VulkanBackend::findMemoryType(uint32 typeBits, VkMemoryPropertyFlags properties) const
-	{
-		for (uint32 i = 0; i < mMemoryProperties.memoryTypeCount; ++i)
-			if ((typeBits & (1u << i)) && (mMemoryProperties.memoryTypes[i].propertyFlags & properties) == properties)
-				return i;
-		return UINT32_MAX;
-	}
-
 	bool VulkanBackend::createBuffer(Buffer& buffer, VkDeviceSize size, VkBufferUsageFlags usage)
 	{
 		VkBufferCreateInfo info { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
 		info.size = size;
 		info.usage = usage;
 		info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-		if (mVk.vkCreateBuffer(mDevice, &info, nullptr, &buffer.mBuffer) != VK_SUCCESS)
-			return false;
-		VkMemoryRequirements requirements;
-		mVk.vkGetBufferMemoryRequirements(mDevice, buffer.mBuffer, &requirements);
-		VkMemoryAllocateInfo allocateInfo { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
-		allocateInfo.allocationSize = requirements.size;
-		allocateInfo.memoryTypeIndex = findMemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-		void* mapped = nullptr;
-		if (allocateInfo.memoryTypeIndex == UINT32_MAX || mVk.vkAllocateMemory(mDevice, &allocateInfo, nullptr, &buffer.mMemory) != VK_SUCCESS
-			|| mVk.vkBindBufferMemory(mDevice, buffer.mBuffer, buffer.mMemory, 0) != VK_SUCCESS
-			|| mVk.vkMapMemory(mDevice, buffer.mMemory, 0, VK_WHOLE_SIZE, 0, &mapped) != VK_SUCCESS)
+		// Host-visible, coherent (no flushes) and mapped for its life; read back ones (transfer destinations) cached
+		VmaAllocationCreateInfo allocation {};
+		allocation.usage = VMA_MEMORY_USAGE_AUTO;
+		allocation.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | ((usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT)
+			? VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT : VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+		allocation.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+		VmaAllocationInfo allocated {};
+		if (vmaCreateBuffer(mAllocator, &info, &allocation, &buffer.mBuffer, &buffer.mAllocation, &allocated) != VK_SUCCESS)
 		{
-			destroyBuffer(buffer);
+			buffer = Buffer();
 			return false;
 		}
-		buffer.mMapped = static_cast<uint8*>(mapped);
+		buffer.mMapped = static_cast<uint8*>(allocated.pMappedData);
 		buffer.mSize = size;
 		return true;
 	}
@@ -666,9 +738,7 @@ namespace hanahanu::platform::gpu
 	void VulkanBackend::destroyBuffer(Buffer& buffer)
 	{
 		if (VK_NULL_HANDLE != buffer.mBuffer)
-			mVk.vkDestroyBuffer(mDevice, buffer.mBuffer, nullptr);
-		if (VK_NULL_HANDLE != buffer.mMemory)
-			mVk.vkFreeMemory(mDevice, buffer.mMemory, nullptr);
+			vmaDestroyBuffer(mAllocator, buffer.mBuffer, buffer.mAllocation);
 		buffer = Buffer();
 	}
 
@@ -686,17 +756,11 @@ namespace hanahanu::platform::gpu
 			| ((kind == Kind::Output) ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0);
 		info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 		info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-		if (mVk.vkCreateImage(mDevice, &info, nullptr, &texture.mImage) != VK_SUCCESS)
-			return false;
-		VkMemoryRequirements requirements;
-		mVk.vkGetImageMemoryRequirements(mDevice, texture.mImage, &requirements);
-		VkMemoryAllocateInfo allocateInfo { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
-		allocateInfo.allocationSize = requirements.size;
-		allocateInfo.memoryTypeIndex = findMemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-		if (allocateInfo.memoryTypeIndex == UINT32_MAX || mVk.vkAllocateMemory(mDevice, &allocateInfo, nullptr, &texture.mMemory) != VK_SUCCESS
-			|| mVk.vkBindImageMemory(mDevice, texture.mImage, texture.mMemory, 0) != VK_SUCCESS)
+		VmaAllocationCreateInfo allocation {};
+		allocation.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+		if (vmaCreateImage(mAllocator, &info, &allocation, &texture.mImage, &texture.mAllocation, nullptr) != VK_SUCCESS)
 		{
-			destroyTexture(texture);
+			texture = Texture();
 			return false;
 		}
 		VkImageViewCreateInfo viewInfo { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
@@ -723,9 +787,7 @@ namespace hanahanu::platform::gpu
 		if (VK_NULL_HANDLE != texture.mView)
 			mVk.vkDestroyImageView(mDevice, texture.mView, nullptr);
 		if (VK_NULL_HANDLE != texture.mImage)
-			mVk.vkDestroyImage(mDevice, texture.mImage, nullptr);
-		if (VK_NULL_HANDLE != texture.mMemory)
-			mVk.vkFreeMemory(mDevice, texture.mMemory, nullptr);
+			vmaDestroyImage(mAllocator, texture.mImage, texture.mAllocation);
 		texture = Texture();
 	}
 

@@ -22,6 +22,7 @@ namespace hanahanu::platform::gpu
 		X(vkDestroyInstance) \
 		X(vkEnumeratePhysicalDevices) \
 		X(vkGetPhysicalDeviceProperties) \
+		X(vkGetPhysicalDeviceFeatures2) \
 		X(vkGetPhysicalDeviceQueueFamilyProperties) \
 		X(vkGetPhysicalDeviceMemoryProperties) \
 		X(vkGetPhysicalDeviceFormatProperties) \
@@ -114,6 +115,12 @@ namespace hanahanu::platform::gpu
 		X(vkCmdWriteTimestamp) \
 		X(vkGetQueryPoolResults)
 
+	// Optional device functions (BackendCaps says which are there): the core name where the device's version has it,
+	// else the extension's alias; null when neither is enabled
+	#define HANAHANU_VK_OPTIONAL_DEVICE_FUNCTIONS(X) \
+		X(vkCmdBeginRendering, vkCmdBeginRenderingKHR) \
+		X(vkCmdEndRendering, vkCmdEndRenderingKHR)
+
 	struct VulkanFunctions
 	{
 		PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr = nullptr;
@@ -121,12 +128,17 @@ namespace hanahanu::platform::gpu
 		HANAHANU_VK_GLOBAL_FUNCTIONS(HANAHANU_VK_MEMBER)
 		HANAHANU_VK_INSTANCE_FUNCTIONS(HANAHANU_VK_MEMBER)
 		HANAHANU_VK_DEVICE_FUNCTIONS(HANAHANU_VK_MEMBER)
+		#define HANAHANU_VK_OPTIONAL_MEMBER(name, alias) PFN_##name name = nullptr;
+		HANAHANU_VK_OPTIONAL_DEVICE_FUNCTIONS(HANAHANU_VK_OPTIONAL_MEMBER)
+		#undef HANAHANU_VK_OPTIONAL_MEMBER
 		#undef HANAHANU_VK_MEMBER
 
 		// Each false with the first missing function's name (vkEnumerateInstanceVersion may be missing: Vulkan 1.0)
 		bool loadGlobal(std::string* outError);
 		bool loadInstance(VkInstance instance, std::string* outError);
 		bool loadDevice(VkDevice device, std::string* outError);
+		// The optional ones (after loadDevice), by their core names when `core` (the device's version has them)
+		void loadOptionalDevice(VkDevice device, bool core);
 	};
 
 }

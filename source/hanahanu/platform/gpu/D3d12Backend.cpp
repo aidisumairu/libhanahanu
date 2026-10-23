@@ -177,6 +177,8 @@ namespace hanahanu::platform::gpu
 		if (FAILED(result = mDevice->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, mFrames[0].mAllocator.Get(), nullptr, IID_PPV_ARGS(&mList))))
 			return fail("can't create the command list", result);
 		mList->Close();
+		if (mCaps.mEnhancedBarriers && FAILED(mList.As(&mList7)))
+			return fail("enhanced barriers without ID3D12GraphicsCommandList7", E_NOINTERFACE);
 		if (FAILED(result = mDevice->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&mFence))))
 			return fail("can't create the fence", result);
 		mFenceEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -324,6 +326,7 @@ namespace hanahanu::platform::gpu
 		mFenceEvent = nullptr;
 		mFence.Reset();
 		mFenceValue = 0;
+		mList7.Reset();
 		mList.Reset();
 		mQueue.Reset();
 		mInfoQueue.Reset();
@@ -418,12 +421,50 @@ namespace hanahanu::platform::gpu
 		frame.mTimed = false;
 	}
 
+	namespace
+	{
+		// A legacy state as enhanced barriers' layout, sync and access (the Enhanced Barriers spec's mapping)
+		struct BarrierScope
+		{
+			D3D12_BARRIER_LAYOUT mLayout;
+			D3D12_BARRIER_SYNC mSync;
+			D3D12_BARRIER_ACCESS mAccess;
+		};
+
+		BarrierScope barrierScope(D3D12_RESOURCE_STATES state)
+		{
+			switch (state)
+			{
+			case D3D12_RESOURCE_STATE_RENDER_TARGET:
+				return { D3D12_BARRIER_LAYOUT_RENDER_TARGET, D3D12_BARRIER_SYNC_RENDER_TARGET, D3D12_BARRIER_ACCESS_RENDER_TARGET };
+			case D3D12_RESOURCE_STATE_COPY_DEST:
+				return { D3D12_BARRIER_LAYOUT_COPY_DEST, D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST };
+			case D3D12_RESOURCE_STATE_COPY_SOURCE:
+				return { D3D12_BARRIER_LAYOUT_COPY_SOURCE, D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_SOURCE };
+			case D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE:
+				return { D3D12_BARRIER_LAYOUT_SHADER_RESOURCE, D3D12_BARRIER_SYNC_PIXEL_SHADING, D3D12_BARRIER_ACCESS_SHADER_RESOURCE };
+			case D3D12_RESOURCE_STATE_DEPTH_WRITE:
+				return { D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE, D3D12_BARRIER_SYNC_DEPTH_STENCIL, D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE };
+			default:		// (PRESENT, COMMON: nothing reads or writes it in the list)
+				return { D3D12_BARRIER_LAYOUT_COMMON, D3D12_BARRIER_SYNC_NONE, D3D12_BARRIER_ACCESS_NO_ACCESS };
+			}
+		}
+	}
+
 	HRESULT D3d12Backend::createResource(D3D12_HEAP_TYPE heap, const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES state,
 		const D3D12_CLEAR_VALUE* clear, ComPtr<D3D12MA::Allocation>& allocation)
 	{
 		D3D12MA::ALLOCATION_DESC where = {};
 		where.HeapType = heap;
 		allocation.Reset();
+		if (mCaps.mEnhancedBarriers && desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER)
+		{
+			// Textures moved by enhanced barriers are made with the state's layout (a legacy state other than COMMON
+			// can't be taken up by them)
+			D3D12_RESOURCE_DESC1 desc1 = {};
+			std::memcpy(&desc1, &desc, sizeof(desc));
+			return mAllocator->CreateResource3(&where, &desc1, barrierScope(state).mLayout, clear, 0, nullptr, &allocation, IID_NULL, nullptr);
+		}
 		return mAllocator->CreateResource(&where, &desc, state, clear, &allocation, IID_NULL, nullptr);
 	}
 
@@ -501,6 +542,25 @@ namespace hanahanu::platform::gpu
 
 	void D3d12Backend::transition(ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after)
 	{
+		if (nullptr != mList7)
+		{
+			const BarrierScope from = barrierScope(before);
+			const BarrierScope to = barrierScope(after);
+			D3D12_TEXTURE_BARRIER texture = {};
+			texture.SyncBefore = from.mSync;
+			texture.SyncAfter = to.mSync;
+			texture.AccessBefore = from.mAccess;
+			texture.AccessAfter = to.mAccess;
+			texture.LayoutBefore = from.mLayout;
+			texture.LayoutAfter = to.mLayout;
+			texture.pResource = resource;
+			texture.Subresources.IndexOrFirstMipLevel = 0xffffffff;		// (all of them)
+			const D3D12_BARRIER_GROUP group = { D3D12_BARRIER_TYPE_TEXTURE, 1, {} };
+			D3D12_BARRIER_GROUP groups[1] = { group };
+			groups[0].pTextureBarriers = &texture;
+			mList7->Barrier(1, groups);
+			return;
+		}
 		D3D12_RESOURCE_BARRIER barrier = {};
 		barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
 		barrier.Transition.pResource = resource;

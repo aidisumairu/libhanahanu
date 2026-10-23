@@ -14,6 +14,7 @@
 #include <imgui_impl_sdl3.h>
 
 #include <bit>
+#include <cstring>
 #include <format>
 #include <vector>
 
@@ -79,6 +80,17 @@ void main()
 		}
 	}
 
+	namespace
+	{
+		void HANAHANU_GL_API logDebugMessage(GLenum, GLenum, GLuint id, GLenum severity, GLsizei, const GLchar* message, const void*)
+		{
+			if (severity == GL_DEBUG_SEVERITY_HIGH)
+				HANAHANU_LOG_ERROR("OpenGL debug output ({}): {}", id, message);
+			else if (severity == GL_DEBUG_SEVERITY_MEDIUM || severity == GL_DEBUG_SEVERITY_LOW)
+				HANAHANU_LOG_WARNING("OpenGL debug output ({}): {}", id, message);
+		}
+	}
+
 	void OpenGlBackend::prepareWindow()
 	{
 		SDL_GL_ResetAttributes();
@@ -101,7 +113,27 @@ void main()
 	bool OpenGlBackend::create(SDL_Window* window, bool vsync)
 	{
 		mWindow = window;
-		SDL_GLContext context = SDL_GL_CreateContext(window);
+		// The highest core context first (docs/GRAPHICS_BACKENDS.md 3.1: 4.6 down to the 3.3 floor; the floor only when
+		// forced), a debug context in Debug builds (and with HANAHANU_GL_DEBUG); OpenGL ES 3.0 as prepareWindow set it
+#if !defined(NDEBUG)
+		const bool debug = true;
+#else
+		const bool debug = nullptr != SDL_getenv("HANAHANU_GL_DEBUG");
+#endif
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, debug ? SDL_GL_CONTEXT_DEBUG_FLAG : 0);
+		SDL_GLContext context = nullptr;
+		static constexpr int VERSIONS[][2] = { { 4, 6 }, { 4, 5 }, { 4, 3 }, { 4, 1 }, { 3, 3 } };
+		for (const auto& [major, minor] : VERSIONS)
+		{
+			if (!mEs && !(isFloorForced() && major > 3))
+			{
+				SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, major);
+				SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, minor);
+			}
+			context = SDL_GL_CreateContext(window);
+			if (nullptr != context || mEs)
+				break;
+		}
 		if (nullptr == context)
 		{
 			HANAHANU_LOG_WARNING("{} backend: can't create the OpenGL{} context: {}", getBackendName(mType), mEs ? " ES 3.0" : " 3.3", SDL_GetError());
@@ -122,6 +154,45 @@ void main()
 			return std::string((nullptr != value) ? reinterpret_cast<const char*>(value) : "?");
 		};
 		mDescription = std::format("OpenGL {} ({}, {})", text(GL_VERSION), text(GL_RENDERER), text(GL_VENDOR));
+
+		// The capabilities (docs/GRAPHICS_BACKENDS.md 2.1, 3.2): the context's version and the extensions queried
+		GLint major = 3;
+		GLint minor = 0;
+		GLint flags = 0;
+		GLint extensionCount = 0;
+		if (nullptr != mGl.GetIntegerv)
+		{
+			mGl.GetIntegerv(GL_MAJOR_VERSION, &major);
+			mGl.GetIntegerv(GL_MINOR_VERSION, &minor);
+			mGl.GetIntegerv(GL_CONTEXT_FLAGS, &flags);
+			mGl.GetIntegerv(GL_NUM_EXTENSIONS, &extensionCount);
+		}
+		bool khrDebug = false;
+		for (GLint i = 0; i < extensionCount && nullptr != mGl.GetStringi; ++i)
+		{
+			const GLubyte* name = mGl.GetStringi(GL_EXTENSIONS, GLuint(i));
+			khrDebug = khrDebug || (nullptr != name && std::strcmp(reinterpret_cast<const char*>(name), "GL_KHR_debug") == 0);
+		}
+		khrDebug = khrDebug || (!mEs && (major > 4 || (major == 4 && minor >= 3)));
+		// The debug output where the context is a debug one: its messages logged as they come
+		const bool debugOutput = khrDebug && (flags & GL_CONTEXT_FLAG_DEBUG_BIT) != 0 && nullptr != mGl.DebugMessageCallback;
+		if (debugOutput)
+		{
+			mGl.Enable(GL_DEBUG_OUTPUT);
+			mGl.Enable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+			mGl.DebugMessageCallback(logDebugMessage, nullptr);
+		}
+		BackendCaps caps;
+		caps.mTimelineSync = false;			// (sync objects exist from 3.2; not used)
+		caps.mShaderModel = mEs ? 0x30 : 0x33;		// GLSL 3.30 / ES 3.00: the floor's shaders on every context
+		// shortcut: the 4.x paths (DSA, immutable storage, persistent mapping, SPIR-V) aren't written: every context
+		// runs the floor's, so the tier stays Floor until they are
+		caps.mTier = Tier::Floor;
+		caps.mApi = std::format("OpenGL{} {}.{} {}context; KHR_debug {}", mEs ? " ES" : "", major, minor, mEs ? "" : "core ",
+			debugOutput ? "on (debug context)" : khrDebug ? "available" : "no");
+		BackendCaps floor;
+		floor.mShaderModel = caps.mShaderModel;
+		setCaps(std::move(caps), std::move(floor));
 		mGl.GenVertexArrays(1, &mVertexArray);
 		if (mGl.hasTimerQueries())
 			mGl.GenQueries(QUERY_COUNT, mQueries);

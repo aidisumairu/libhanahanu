@@ -80,6 +80,11 @@ namespace hanahanu::platform::gpu
 		ID3D12GraphicsCommandList* getCommandList();	// open until present(); null if the backend isn't running
 		void setGameTexture(ID3D12Resource* texture, int width, int height);	// null: the uploaded image again
 		void releaseLater(Microsoft::WRL::ComPtr<IUnknown> object);		// after the current frame is done on the GPU
+		// A whole texture's move between two of the states the backends use (PRESENT / COMMON, RENDER_TARGET, COPY_DEST,
+		// COPY_SOURCE, PIXEL_SHADER_RESOURCE, DEPTH_WRITE), recorded into the command list: an enhanced barrier where the
+		// device has them (BackendCaps::mEnhancedBarriers: the layout, sync and access of each state), else (the floor) a
+		// legacy transition
+		void transition(ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after);
 		void waitForGpu();
 		// The frame being recorded: its slot (0 … FRAME_COUNT − 1) and the presents so far. When the number changes, the
 		// slot's previous frame is done on the GPU: what the extension keeps per slot is free again
@@ -117,7 +122,6 @@ namespace hanahanu::platform::gpu
 		bool makeTexture(Texture& texture, int width, int height);
 		void copyToTexture(Texture& texture, const Framebuffer& image);
 		void transition(Texture& texture, D3D12_RESOURCE_STATES state);
-		void transition(ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after);
 		uint32 allocateDescriptor();			// in the shader-visible heap; UINT32_MAX if full
 		D3D12_CPU_DESCRIPTOR_HANDLE cpuDescriptor(uint32 index) const;
 		D3D12_GPU_DESCRIPTOR_HANDLE gpuDescriptor(uint32 index) const;
@@ -135,6 +139,7 @@ namespace hanahanu::platform::gpu
 		Microsoft::WRL::ComPtr<ID3D12InfoQueue> mInfoQueue;		// the debug layer's messages (HANAHANU_D3D_DEBUG)
 		Microsoft::WRL::ComPtr<ID3D12CommandQueue> mQueue;
 		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> mList;
+		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList7> mList7;	// the same, for enhanced barriers (where used)
 		Microsoft::WRL::ComPtr<ID3D12Fence> mFence;
 		void* mFenceEvent = nullptr;			// HANDLE
 		uint64 mFenceValue = 0;
