@@ -2,7 +2,7 @@
 *	Developer mode (docs/dev-mode.md): Dear ImGui windows over the game, dev hotkeys, time control.
 *
 *	Exists only while dev mode is on (`-dev` / "DevMode" setting); in every build, off by default. D1 tools: overlay,
-*	performance, log console, time control, input (keys, mouse, gamepads), display settings, game panels.
+*	performance (frame times: percentiles, 1% lows, spikes, a graph split into PassParts, the frame rate cap, CSV), log console, time control, input (keys, mouse, gamepads), display settings, game panels.
 *
 *	Hotkeys (dev mode only; ignored while an ImGui text field has the keyboard):
 *		F1				dev windows on / off
@@ -21,6 +21,7 @@
 #include "hanahanu/platform/Input.h"
 #include "hanahanu/platform/gpu/GpuBackend.h"
 
+#include <chrono>
 #include <deque>
 #include <filesystem>
 #include <functional>
@@ -66,6 +67,23 @@ namespace hanahanu::dev
 		std::function<void()> mDrawPerformance;
 		std::function<void()> mDrawInput;
 		std::function<void()> mDrawDisplay;
+		// The engine's frame rate cap (frames a second, 0 unlocked), shown and switched in the Performance window; none
+		// without mFrameRates
+		std::vector<int> mFrameRates;
+		std::function<int()> mGetFrameRate;
+		std::function<void(int)> mOnFrameRateRequested;
+	};
+
+	// Where a pass's time went, in milliseconds (what the engine measures; the rest of the interval is shown as "other")
+	struct PassParts
+	{
+		double mEventsMs = 0.0;			// window events and input
+		double mUpdateMs = 0.0;			// the game's update (its logic)
+		double mRenderMs = 0.0;			// the game's drawing and the backend's presentation of it (CPU side)
+		double mAudioMs = 0.0;			// mixing and queueing audio
+		double mDevUiMs = 0.0;			// the dev UI itself
+		double mPresentMs = 0.0;		// present, with its V-Sync / frame-latency wait
+		double mCapMs = 0.0;			// the frame rate cap's wait
 	};
 
 	class DevMode
@@ -83,6 +101,10 @@ namespace hanahanu::dev
 
 		// Per pass of the main loop: wall time since the previous pass, game frames run, the game's time for them
 		void recordPass(double passSeconds, int framesRun, double gameSeconds, uint64 frameNumber);
+		// After the pass's present (and the frame rate cap's wait): its parts, for the pass recordPass recorded last.
+		// Optional; a frame over 1.5 x the target logs a hitch line with its largest part
+		void finishPass(const PassParts& parts);
+		void resetStatistics();
 
 		// Builds the dev UI for this pass and draws it (after the game image, before present)
 		void draw();
@@ -116,9 +138,14 @@ namespace hanahanu::dev
 		void drawTimeWindow();
 		void drawInputWindow();
 		void drawDisplayWindow();
+		void drawFrameGraph(float width, float height);
+		void updateStatistics();
+		double targetMs() const;				// the cap's period, else the display's refresh with V-Sync; 0: none
+		void saveFrameTimes();
 
 	private:
-		static const constexpr size_t HISTORY_SIZE = 240;
+		static const constexpr size_t HISTORY_SIZE = 4096;		// passes kept (68 s at 60 fps, 17 s at 240)
+		static const constexpr size_t PART_COUNT = 7;			// PassParts' members
 		static const constexpr size_t LOG_LINES = 2000;
 
 		DevContext mContext;
@@ -140,9 +167,37 @@ namespace hanahanu::dev
 		std::vector<Panel> mPanels;
 
 		// Statistics
-		std::vector<float> mPassMs;			// ring buffers of HISTORY_SIZE
-		std::vector<float> mGameMs;
+		struct Sample
+		{
+			float mPassMs = 0.0f;			// the interval since the previous pass
+			float mGameMs = 0.0f;			// the game's time per frame
+			float mGpuMs = -1.0f;
+			float mParts[PART_COUNT] = {};	// PassParts, in its order
+			uint64 mFrame = 0;
+		};
+		struct Statistics
+		{
+			size_t mCount = 0;				// samples summed up
+			double mAverageFps = 0.0;
+			double mLow1Fps = 0.0;			// the slowest 1% of frames' average, as frames a second
+			double mLow01Fps = 0.0;
+			double mP50 = 0.0, mP95 = 0.0, mP99 = 0.0, mMax = 0.0;		// frame times, ms
+			double mJitterMs = 0.0;			// the frame times' standard deviation
+			size_t mSpikes = 0;				// over 1.5 x the target
+			size_t mMissed = 0;				// over the target by more than 10%
+			std::vector<uint32> mHistogram;	// frame times in 1 ms bins (the last: 50 ms and over)
+			double mMeanParts[PART_COUNT + 1] = {};		// ms per frame: PassParts', then the rest ("other")
+		};
+		std::vector<Sample> mSamples;		// a ring of HISTORY_SIZE
 		size_t mHistoryPosition = 0;
+		size_t mSampleCount = 0;			// valid samples (up to HISTORY_SIZE)
+		Statistics mStats;
+		double mStatsAge = 0.0;				// seconds since mStats was computed
+		int mGraphPasses = 600;				// passes the frame graph shows
+		bool mGraphParts = true;			// the graph's bars split into the parts
+		std::filesystem::path mUserDataPath;
+		std::string mSavedFrameTimes;		// the last export's file
+		std::chrono::steady_clock::time_point mLastFinish;		// finishPass's previous call
 		double mRateWindowSeconds = 0.0;
 		int mRateWindowFrames = 0;
 		int mRateWindowPasses = 0;
