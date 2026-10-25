@@ -6,6 +6,8 @@
 
 #include <SDL3/SDL.h>
 
+#include <string_view>
+
 #include <windows.h>
 
 
@@ -35,10 +37,21 @@ namespace hanahanu::platform::gpu
 		return true;
 	}
 
+	bool wantWarp()
+	{
+		const char* const value = SDL_getenv("HANAHANU_WARP");
+		return nullptr != value && value[0] != 0 && std::string_view(value) != "0";
+	}
+
 	Microsoft::WRL::ComPtr<IDXGIAdapter1> pickAdapter(IDXGIFactory2* factory)
 	{
 		Microsoft::WRL::ComPtr<IDXGIFactory6> factory6;
 		Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+		// WARP, Windows' software rasterizer (docs/GRAPHICS_BACKENDS.md 8: runs without the GPU's driver, for checks)
+		Microsoft::WRL::ComPtr<IDXGIFactory4> factory4;
+		if (wantWarp() && SUCCEEDED(factory->QueryInterface(IID_PPV_ARGS(&factory4)))
+			&& SUCCEEDED(factory4->EnumWarpAdapter(IID_PPV_ARGS(&adapter))))
+			return adapter;
 		if (SUCCEEDED(factory->QueryInterface(IID_PPV_ARGS(&factory6))))
 			factory6->EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter));
 		return adapter;		// (null: the default adapter, as EnumAdapters1's first)

@@ -78,6 +78,8 @@ namespace hanahanu::platform::gpu
 			const D3D12_CLEAR_VALUE* clear, Microsoft::WRL::ComPtr<D3D12MA::Allocation>& allocation);
 		ID3D12CommandQueue* getQueue() const			{ return mQueue.Get(); }
 		ID3D12GraphicsCommandList* getCommandList();	// open until present(); null if the backend isn't running
+		void beginMarker(const char* name) override;	// (opens the command list as getCommandList)
+		void endMarker() override;
 		void setGameTexture(ID3D12Resource* texture, int width, int height);	// null: the uploaded image again
 		void releaseLater(Microsoft::WRL::ComPtr<IUnknown> object);		// after the current frame is done on the GPU
 		// A whole texture's move between two of the states the backends use (PRESENT / COMMON, RENDER_TARGET, COPY_DEST,

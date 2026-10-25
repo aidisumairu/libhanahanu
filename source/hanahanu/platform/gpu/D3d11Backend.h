@@ -14,6 +14,7 @@
 
 #include <d3d11sdklayers.h>
 #include <d3d11.h>
+#include <d3d11_1.h>
 #include <dxgi1_2.h>
 #include <wrl/client.h>
 
@@ -45,6 +46,8 @@ namespace hanahanu::platform::gpu
 		void uploadOverlay(const Framebuffer* overlay) override;
 		double getGpuMs() const override				{ return mGpuMs; }
 		double getCpuWaitMs() const override			{ return mCpuWaitMs; }
+		void beginMarker(const char* name) override;
+		void endMarker() override;
 
 		bool startImGui() override;
 		void stopImGui() override;
@@ -81,6 +84,7 @@ namespace hanahanu::platform::gpu
 		Microsoft::WRL::ComPtr<ID3D11Device> mDevice;
 		Microsoft::WRL::ComPtr<ID3D11DeviceContext> mContext;
 		Microsoft::WRL::ComPtr<ID3D11InfoQueue> mInfoQueue;		// the debug layer's messages (HANAHANU_D3D_DEBUG)
+		Microsoft::WRL::ComPtr<ID3DUserDefinedAnnotation> mAnnotation;	// the markers (Direct3D 11.1's)
 		Microsoft::WRL::ComPtr<IDXGISwapChain1> mSwapChain;
 		Microsoft::WRL::ComPtr<ID3D11RenderTargetView> mTarget;
 		int mTargetWidth = 0;

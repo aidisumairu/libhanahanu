@@ -43,10 +43,15 @@ namespace hanahanu::platform::gpu
 		// the game's image instead of the uploaded one (0: the uploaded image again)
 		GlFunctions& getGl()							{ return mGl; }
 		bool isEs() const								{ return mEs; }
+		// Immutable textures (glTexStorage2D: 4.2 / ARB_texture_storage, ES 3.0), off with HANAHANU_FORCE_FLOOR; persistent
+		// mapping: getCaps().mPersistentMapping
+		bool hasTextureStorage() const					{ return mTextureStorage && !mCaps.mForcedFloor; }
 		void setGameTexture(GLuint texture, int width, int height);
 		void startTiming();						// at the pass's first GPU work (the GPU time per present)
 		void uploadOverlay(const Framebuffer* overlay) override;
 		double getGpuMs() const override				{ return mGpuMs; }
+		void beginMarker(const char* name) override;
+		void endMarker() override;
 
 		bool startImGui() override;
 		void stopImGui() override;
@@ -68,6 +73,8 @@ namespace hanahanu::platform::gpu
 		void* mContext = nullptr;				// SDL_GLContext
 		GlFunctions mGl;
 		bool mEs = false;						// OpenGL ES (Android)
+		bool mDebugGroups = false;				// KHR_debug's groups (the markers)
+		bool mTextureStorage = false;			// hasTextureStorage's query
 		std::string mDescription;
 		GLuint mProgram = 0;
 		GLint mSizeLocation = -1;

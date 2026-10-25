@@ -45,6 +45,9 @@ namespace hanahanu::platform::gpu
 			}
 		HANAHANU_VK_INSTANCE_FUNCTIONS(HANAHANU_VK_LOAD)
 		#undef HANAHANU_VK_LOAD
+		#define HANAHANU_VK_LOAD_OPTIONAL(name) name = reinterpret_cast<PFN_##name>(vkGetInstanceProcAddr(instance, #name));
+		HANAHANU_VK_OPTIONAL_INSTANCE_FUNCTIONS(HANAHANU_VK_LOAD_OPTIONAL)
+		#undef HANAHANU_VK_LOAD_OPTIONAL
 		return ok;
 	}
 
@@ -64,11 +67,15 @@ namespace hanahanu::platform::gpu
 		return ok;
 	}
 
-	void VulkanFunctions::loadOptionalDevice(VkDevice device, bool core)
+	void VulkanFunctions::loadOptionalDevice(VkDevice device, bool core13, bool core12)
 	{
 		#define HANAHANU_VK_LOAD(name, alias) \
-			name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(device, core ? #name : #alias));
+			name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(device, core13 ? #name : #alias));
 		HANAHANU_VK_OPTIONAL_DEVICE_FUNCTIONS(HANAHANU_VK_LOAD)
+		#undef HANAHANU_VK_LOAD
+		#define HANAHANU_VK_LOAD(name, alias) \
+			name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(device, core12 ? #name : #alias));
+		HANAHANU_VK_OPTIONAL_DEVICE_FUNCTIONS_12(HANAHANU_VK_LOAD)
 		#undef HANAHANU_VK_LOAD
 	}
 

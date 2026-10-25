@@ -100,6 +100,18 @@ namespace hanahanu::platform::gpu
 			*outError = std::string("no surface extensions: ") + SDL_GetError();
 			return false;
 		}
+		// SDL's surface extensions, and VK_EXT_debug_utils where the loader has it (the markers, docs/GRAPHICS_BACKENDS.md 2.5)
+		std::vector<const char*> instanceExtensions(extensions, extensions + extensionCount);
+		uint32 availableCount = 0;
+		if (nullptr != mVk.vkEnumerateInstanceExtensionProperties)
+			mVk.vkEnumerateInstanceExtensionProperties(nullptr, &availableCount, nullptr);
+		std::vector<VkExtensionProperties> availableInstance(availableCount);
+		if (availableCount > 0)
+			mVk.vkEnumerateInstanceExtensionProperties(nullptr, &availableCount, availableInstance.data());
+		mDebugUtils = std::any_of(availableInstance.begin(), availableInstance.end(),
+			[](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0; });
+		if (mDebugUtils)
+			instanceExtensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 		VkApplicationInfo application { VK_STRUCTURE_TYPE_APPLICATION_INFO };
 		const char* name = SDL_GetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING);
 		application.pApplicationName = (nullptr != name) ? name : "libhanahanu";
@@ -107,8 +119,8 @@ namespace hanahanu::platform::gpu
 		application.apiVersion = VK_API_VERSION_1_3;		// (written against; a 1.1 loader takes any version)
 		VkInstanceCreateInfo instanceInfo { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
 		instanceInfo.pApplicationInfo = &application;
-		instanceInfo.enabledExtensionCount = extensionCount;
-		instanceInfo.ppEnabledExtensionNames = extensions;
+		instanceInfo.enabledExtensionCount = uint32(instanceExtensions.size());
+		instanceInfo.ppEnabledExtensionNames = instanceExtensions.data();
 		if (const VkResult result = mVk.vkCreateInstance(&instanceInfo, nullptr, &mInstance); result != VK_SUCCESS)
 		{
 			*outError = fail("vkCreateInstance", result);
@@ -116,6 +128,7 @@ namespace hanahanu::platform::gpu
 		}
 		if (!mVk.loadInstance(mInstance, outError))
 			return false;
+		mDebugUtils = mDebugUtils && nullptr != mVk.vkCmdBeginDebugUtilsLabelEXT && nullptr != mVk.vkCmdEndDebugUtilsLabelEXT;
 		if (!SDL_Vulkan_CreateSurface(mWindow, mInstance, nullptr, &mSurface))
 		{
 			*outError = std::string("SDL_Vulkan_CreateSurface: ") + SDL_GetError();
@@ -185,15 +198,22 @@ namespace hanahanu::platform::gpu
 		VkPhysicalDeviceVulkan12Features features12 { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
 		VkPhysicalDeviceVulkan13Features features13 { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
 		VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicRendering { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR };
+		VkPhysicalDeviceSynchronization2FeaturesKHR synchronization2 { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR };
 		VkPhysicalDeviceFeatures2 features { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
-		// (each struct only where the device's version has it; the extension's on 1.2 only: it needs 1.2's render pass 2)
+		// (each struct only where the device's version has it; the extensions' on 1.2 only: dynamic rendering needs 1.2's
+		// render pass 2, synchronization2 is core from 1.3)
 		const bool dynamicRenderingExtension = version == VK_API_VERSION_1_2 && hasExtension(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
+		const bool synchronization2Extension = version == VK_API_VERSION_1_2 && hasExtension(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+		void** tail = &features.pNext;
+		const auto chain = [&tail](auto& next) { *tail = &next; tail = &next.pNext; };
 		if (version >= VK_API_VERSION_1_2)
-			features.pNext = &features12;
+			chain(features12);
 		if (version >= VK_API_VERSION_1_3)
-			features12.pNext = &features13;
-		else if (dynamicRenderingExtension)
-			features12.pNext = &dynamicRendering;
+			chain(features13);
+		if (dynamicRenderingExtension)
+			chain(dynamicRendering);
+		if (synchronization2Extension)
+			chain(synchronization2);
 		mVk.vkGetPhysicalDeviceFeatures2(mPhysicalDevice, &features);
 		uint32 modeCount = 0;
 		mVk.vkGetPhysicalDeviceSurfacePresentModesKHR(mPhysicalDevice, mSurface, &modeCount, nullptr);
@@ -205,33 +225,54 @@ namespace hanahanu::platform::gpu
 		caps.mPersistentMapping = true;			// (host-visible memory, mapped once)
 		caps.mTearing = std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_IMMEDIATE_KHR) != modes.end();
 		caps.mShaderModel = 0x13;				// SPIR-V 1.3 (built for vulkan1.1)
-		// shortcut: timeline semaphores, synchronization2 and descriptor indexing are queried but not used (fences,
-		// vkCmdPipelineBarrier, descriptor sets: the floor's paths), so not set; Modern waits for them
-		caps.mTier = caps.mDynamicRendering ? Tier::Mid : Tier::Floor;
-		caps.mApi = std::format("Vulkan {}.{} used (instance 1.3, device {}.{}.{}); available: timeline semaphores {}, synchronization2 {}, "
-			"descriptor indexing {}", VK_API_VERSION_MAJOR(version), VK_API_VERSION_MINOR(version), VK_API_VERSION_MAJOR(chosen.apiVersion),
-			VK_API_VERSION_MINOR(chosen.apiVersion), VK_API_VERSION_PATCH(chosen.apiVersion), features12.timelineSemaphore ? "yes" : "no",
-			features13.synchronization2 ? "yes" : "no", features12.descriptorIndexing ? "yes" : "no");
+		// Timeline semaphores (1.2 core) for the frames' sync, synchronization2 (1.3 core, or its extension on 1.2) for the
+		// barriers and submissions (docs/GRAPHICS_BACKENDS.md 2.3, 6.4). Shortcut: descriptor indexing is queried, not used
+		// (descriptor sets: the floor's path)
+		caps.mTimelineSync = version >= VK_API_VERSION_1_2 && features12.timelineSemaphore == VK_TRUE;
+		caps.mEnhancedBarriers = (version >= VK_API_VERSION_1_3) ? features13.synchronization2 == VK_TRUE
+			: synchronization2Extension && synchronization2.synchronization2 == VK_TRUE;
+		caps.mTier = (caps.mDynamicRendering && caps.mTimelineSync && caps.mEnhancedBarriers) ? Tier::Modern
+			: caps.mDynamicRendering ? Tier::Mid : Tier::Floor;
+		caps.mApi = std::format("Vulkan {}.{} used (instance 1.3, device {}.{}.{}); available: descriptor indexing {}; debug utils {}",
+			VK_API_VERSION_MAJOR(version), VK_API_VERSION_MINOR(version), VK_API_VERSION_MAJOR(chosen.apiVersion),
+			VK_API_VERSION_MINOR(chosen.apiVersion), VK_API_VERSION_PATCH(chosen.apiVersion), features12.descriptorIndexing ? "yes" : "no",
+			mDebugUtils ? "yes" : "no");
 		BackendCaps floor;						// Vulkan 1.1: render passes, fences
 		floor.mPersistentMapping = true;
 		floor.mShaderModel = 0x13;
 		setCaps(std::move(caps), std::move(floor));
 
-		// Only what's used enabled
+		// Only what's used enabled (and with HANAHANU_FORCE_FLOOR none: mCaps is the floor's)
+		VkPhysicalDeviceVulkan12Features enable12 { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
 		VkPhysicalDeviceVulkan13Features enable13 { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
 		VkPhysicalDeviceDynamicRenderingFeaturesKHR enableDynamicRendering { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR };
+		VkPhysicalDeviceSynchronization2FeaturesKHR enableSynchronization2 { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR };
 		std::vector<const char*> deviceExtensions = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
-		const void* enabled = nullptr;
-		if (mCaps.mDynamicRendering && version >= VK_API_VERSION_1_3)
+		void* enabled = nullptr;
+		void** enabledTail = &enabled;
+		const auto enable = [&enabledTail](auto& next) { *enabledTail = &next; enabledTail = &next.pNext; };
+		if (mCaps.mTimelineSync)
 		{
-			enable13.dynamicRendering = VK_TRUE;
-			enabled = &enable13;
+			enable12.timelineSemaphore = VK_TRUE;
+			enable(enable12);
 		}
-		else if (mCaps.mDynamicRendering)
+		if (version >= VK_API_VERSION_1_3 && (mCaps.mDynamicRendering || mCaps.mEnhancedBarriers))
+		{
+			enable13.dynamicRendering = mCaps.mDynamicRendering ? VK_TRUE : VK_FALSE;
+			enable13.synchronization2 = mCaps.mEnhancedBarriers ? VK_TRUE : VK_FALSE;
+			enable(enable13);
+		}
+		if (version < VK_API_VERSION_1_3 && mCaps.mDynamicRendering)
 		{
 			enableDynamicRendering.dynamicRendering = VK_TRUE;
-			enabled = &enableDynamicRendering;
+			enable(enableDynamicRendering);
 			deviceExtensions.push_back(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
+		}
+		if (version < VK_API_VERSION_1_3 && mCaps.mEnhancedBarriers)
+		{
+			enableSynchronization2.synchronization2 = VK_TRUE;
+			enable(enableSynchronization2);
+			deviceExtensions.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
 		}
 
 		const float priority = 1.0f;
@@ -252,8 +293,7 @@ namespace hanahanu::platform::gpu
 		}
 		if (!mVk.loadDevice(mDevice, outError))
 			return false;
-		if (mCaps.mDynamicRendering)
-			mVk.loadOptionalDevice(mDevice, version >= VK_API_VERSION_1_3);
+		mVk.loadOptionalDevice(mDevice, version >= VK_API_VERSION_1_3, version >= VK_API_VERSION_1_2);
 
 		VmaVulkanFunctions allocatorFunctions {};
 		allocatorFunctions.vkGetInstanceProcAddr = mVk.vkGetInstanceProcAddr;
@@ -295,6 +335,20 @@ namespace hanahanu::platform::gpu
 			*outError = fail("vkCreateCommandPool", result);
 			return false;
 		}
+		// The frames' sync: one timeline semaphore from 0, else a fence per slot (made signalled)
+		if (mCaps.mTimelineSync)
+		{
+			VkSemaphoreTypeCreateInfo typeInfo { VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO };
+			typeInfo.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+			VkSemaphoreCreateInfo timelineInfo { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+			timelineInfo.pNext = &typeInfo;
+			if (nullptr == mVk.vkWaitSemaphores || mVk.vkCreateSemaphore(mDevice, &timelineInfo, nullptr, &mTimeline) != VK_SUCCESS)
+			{
+				*outError = "can't create the timeline semaphore";
+				return false;
+			}
+			mTimelineNext = 0;
+		}
 		for (Slot& slot : mSlots)
 		{
 			VkCommandBufferAllocateInfo allocateInfo { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
@@ -307,7 +361,7 @@ namespace hanahanu::platform::gpu
 			if (mVk.vkAllocateCommandBuffers(mDevice, &allocateInfo, &slot.mCommands) != VK_SUCCESS
 				|| mVk.vkAllocateCommandBuffers(mDevice, &allocateInfo, &slot.mUploads) != VK_SUCCESS
 				|| mVk.vkCreateSemaphore(mDevice, &semaphoreInfo, nullptr, &slot.mImageAvailable) != VK_SUCCESS
-				|| mVk.vkCreateFence(mDevice, &fenceInfo, nullptr, &slot.mFence) != VK_SUCCESS
+				|| (!mCaps.mTimelineSync && mVk.vkCreateFence(mDevice, &fenceInfo, nullptr, &slot.mFence) != VK_SUCCESS)
 				|| !createBuffer(slot.mStaging, STAGING_SIZE, VK_BUFFER_USAGE_TRANSFER_SRC_BIT))
 			{
 				*outError = "can't create the frame resources";
@@ -673,6 +727,10 @@ namespace hanahanu::platform::gpu
 					mVk.vkDestroyFence(mDevice, slot.mFence, nullptr);
 				slot = Slot();
 			}
+			if (VK_NULL_HANDLE != mTimeline)
+				mVk.vkDestroySemaphore(mDevice, mTimeline, nullptr);
+			mTimeline = VK_NULL_HANDLE;
+			mTimelineNext = 0;
 			if (VK_NULL_HANDLE != mCommandPool)
 				mVk.vkDestroyCommandPool(mDevice, mCommandPool, nullptr);
 			if (VK_NULL_HANDLE != mQueryPool)
@@ -806,7 +864,7 @@ namespace hanahanu::platform::gpu
 				mDeferredTextures.clear();
 				mDeferredIds.clear();
 			}
-			mVk.vkWaitForFences(mDevice, 1, &slot.mFence, VK_TRUE, UINT64_MAX);
+			waitSlot(slot);
 			const uint32 firstQuery = uint32(mSlot) * 2;
 			if (mTimed[size_t(mSlot)])
 			{
@@ -860,22 +918,95 @@ namespace hanahanu::platform::gpu
 		}
 		mVk.vkEndCommandBuffer(slot.mCommands);
 		buffers[count++] = slot.mCommands;
-		mVk.vkResetFences(mDevice, 1, &slot.mFence);
-		const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
-		VkSubmitInfo info { VK_STRUCTURE_TYPE_SUBMIT_INFO };
-		if (present && mImageIndex >= 0)
+		const bool withImage = present && mImageIndex >= 0;
+		// The slot's done-signal: the timeline's next value, else its fence (reset first)
+		VkFence fence = slot.mFence;
+		if (VK_NULL_HANDLE != mTimeline)
 		{
-			info.waitSemaphoreCount = 1;
-			info.pWaitSemaphores = &slot.mImageAvailable;
-			info.pWaitDstStageMask = &waitStage;
-			info.signalSemaphoreCount = 1;
-			info.pSignalSemaphores = &mRenderFinished[size_t(mImageIndex)];
+			slot.mTimelineValue = ++mTimelineNext;
+			fence = VK_NULL_HANDLE;
 		}
-		info.commandBufferCount = count;
-		info.pCommandBuffers = buffers;
-		mVk.vkQueueSubmit(mQueue, 1, &info, slot.mFence);
+		else
+			mVk.vkResetFences(mDevice, 1, &slot.mFence);
+		if (mCaps.mEnhancedBarriers && nullptr != mVk.vkQueueSubmit2)
+		{
+			// synchronization2's submission: the semaphores with their stages and (the timeline's) value
+			VkCommandBufferSubmitInfo commandInfos[2] = { { VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO }, { VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO } };
+			for (uint32 i = 0; i < count; ++i)
+				commandInfos[i].commandBuffer = buffers[i];
+			VkSemaphoreSubmitInfo wait { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO };
+			wait.semaphore = slot.mImageAvailable;
+			wait.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+			VkSemaphoreSubmitInfo signals[2] = { { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO }, { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO } };
+			uint32 signalCount = 0;
+			if (withImage)
+			{
+				signals[signalCount].semaphore = mRenderFinished[size_t(mImageIndex)];
+				signals[signalCount++].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+			}
+			if (VK_NULL_HANDLE != mTimeline)
+			{
+				signals[signalCount].semaphore = mTimeline;
+				signals[signalCount].value = slot.mTimelineValue;
+				signals[signalCount++].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+			}
+			VkSubmitInfo2 info { VK_STRUCTURE_TYPE_SUBMIT_INFO_2 };
+			info.waitSemaphoreInfoCount = withImage ? 1 : 0;
+			info.pWaitSemaphoreInfos = &wait;
+			info.commandBufferInfoCount = count;
+			info.pCommandBufferInfos = commandInfos;
+			info.signalSemaphoreInfoCount = signalCount;
+			info.pSignalSemaphoreInfos = signals;
+			mVk.vkQueueSubmit2(mQueue, 1, &info, fence);
+		}
+		else
+		{
+			const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+			VkSemaphore signals[2] = {};
+			uint64 signalValues[2] = {};			// (a binary semaphore's is ignored)
+			uint32 signalCount = 0;
+			if (withImage)
+				signals[signalCount++] = mRenderFinished[size_t(mImageIndex)];
+			if (VK_NULL_HANDLE != mTimeline)
+			{
+				signalValues[signalCount] = slot.mTimelineValue;
+				signals[signalCount++] = mTimeline;
+			}
+			VkTimelineSemaphoreSubmitInfo timelineInfo { VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO };
+			timelineInfo.signalSemaphoreValueCount = signalCount;
+			timelineInfo.pSignalSemaphoreValues = signalValues;
+			VkSubmitInfo info { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+			info.pNext = (VK_NULL_HANDLE != mTimeline) ? &timelineInfo : nullptr;
+			if (withImage)
+			{
+				info.waitSemaphoreCount = 1;
+				info.pWaitSemaphores = &slot.mImageAvailable;
+				info.pWaitDstStageMask = &waitStage;
+			}
+			info.signalSemaphoreCount = signalCount;
+			info.pSignalSemaphores = signals;
+			info.commandBufferCount = count;
+			info.pCommandBuffers = buffers;
+			mVk.vkQueueSubmit(mQueue, 1, &info, fence);
+		}
 		mRecording = false;
 		mUploadRecording = false;
+	}
+
+	void VulkanBackend::waitSlot(const Slot& slot)
+	{
+		if (VK_NULL_HANDLE == mTimeline)
+		{
+			mVk.vkWaitForFences(mDevice, 1, &slot.mFence, VK_TRUE, UINT64_MAX);
+			return;
+		}
+		if (slot.mTimelineValue == 0)
+			return;					// (nothing submitted from it yet)
+		VkSemaphoreWaitInfo info { VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO };
+		info.semaphoreCount = 1;
+		info.pSemaphores = &mTimeline;
+		info.pValues = &slot.mTimelineValue;
+		mVk.vkWaitSemaphores(mDevice, &info, UINT64_MAX);
 	}
 
 	void VulkanBackend::submitAndWait()
@@ -884,7 +1015,7 @@ namespace hanahanu::platform::gpu
 			return;
 		submitSlot(false);
 		Slot& slot = mSlots[size_t(mSlot)];
-		mVk.vkWaitForFences(mDevice, 1, &slot.mFence, VK_TRUE, UINT64_MAX);
+		waitSlot(slot);
 	}
 
 	VkDeviceSize VulkanBackend::stage(const void* data, VkDeviceSize size)
@@ -914,7 +1045,7 @@ namespace hanahanu::platform::gpu
 
 	void VulkanBackend::barrier(VkCommandBuffer commands, Texture& texture, VkImageLayout layout)
 	{
-		VkImageMemoryBarrier info { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+		VkImageMemoryBarrier2 info { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
 		info.oldLayout = texture.mLayout;
 		info.newLayout = layout;
 		info.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -922,13 +1053,59 @@ namespace hanahanu::platform::gpu
 		info.image = texture.mImage;
 		info.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
 		// Coarse but simple: everything before (reads by shaders and copies, writes by copies and passes) against the next use
-		info.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-		info.dstAccessMask = (layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) ? VK_ACCESS_TRANSFER_WRITE_BIT
-			: (layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) ? VK_ACCESS_TRANSFER_READ_BIT : VK_ACCESS_SHADER_READ_BIT;
-		mVk.vkCmdPipelineBarrier(commands,
-			VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-			VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &info);
+		info.srcStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+		info.srcAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+		info.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+		info.dstAccessMask = (layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) ? VK_ACCESS_2_TRANSFER_WRITE_BIT
+			: (layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) ? VK_ACCESS_2_TRANSFER_READ_BIT : VK_ACCESS_2_SHADER_READ_BIT;
+		pipelineBarrier(commands, &info, 1);
 		texture.mLayout = layout;
+	}
+
+	void VulkanBackend::pipelineBarrier(VkCommandBuffer commands, const VkImageMemoryBarrier2* barriers, uint32 count)
+	{
+		if (mCaps.mEnhancedBarriers && nullptr != mVk.vkCmdPipelineBarrier2)
+		{
+			VkDependencyInfo dependency { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
+			dependency.imageMemoryBarrierCount = count;
+			dependency.pImageMemoryBarriers = barriers;
+			mVk.vkCmdPipelineBarrier2(commands, &dependency);
+			return;
+		}
+		// The floor: one legacy barrier with the stages' union (the classic bits are the same values in both forms)
+		VkPipelineStageFlags source = 0, destination = 0;
+		std::vector<VkImageMemoryBarrier> legacy(count, VkImageMemoryBarrier { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER });
+		for (uint32 i = 0; i < count; ++i)
+		{
+			const VkImageMemoryBarrier2& b = barriers[i];
+			source |= VkPipelineStageFlags(b.srcStageMask);
+			destination |= VkPipelineStageFlags(b.dstStageMask);
+			legacy[i].srcAccessMask = VkAccessFlags(b.srcAccessMask);
+			legacy[i].dstAccessMask = VkAccessFlags(b.dstAccessMask);
+			legacy[i].oldLayout = b.oldLayout;
+			legacy[i].newLayout = b.newLayout;
+			legacy[i].srcQueueFamilyIndex = b.srcQueueFamilyIndex;
+			legacy[i].dstQueueFamilyIndex = b.dstQueueFamilyIndex;
+			legacy[i].image = b.image;
+			legacy[i].subresourceRange = b.subresourceRange;
+		}
+		mVk.vkCmdPipelineBarrier(commands, (source != 0) ? source : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+			(destination != 0) ? destination : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, count, legacy.data());
+	}
+
+	void VulkanBackend::beginMarker(const char* name)
+	{
+		if (!mDebugUtils || VK_NULL_HANDLE == mDevice)
+			return;
+		VkDebugUtilsLabelEXT label { VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT };
+		label.pLabelName = name;
+		mVk.vkCmdBeginDebugUtilsLabelEXT(beginRecording(), &label);
+	}
+
+	void VulkanBackend::endMarker()
+	{
+		if (mDebugUtils && mRecording)
+			mVk.vkCmdEndDebugUtilsLabelEXT(mSlots[size_t(mSlot)].mCommands);
 	}
 
 	bool VulkanBackend::copyToTexture(Texture& texture, const void* pixels, VkDeviceSize size)
@@ -1150,7 +1327,7 @@ namespace hanahanu::platform::gpu
 		// Submitted now (waiting for the image, signalling the present), present() then only presents
 		writeEndTimestamp(commands);
 		submitSlot(true);
-		mVk.vkWaitForFences(mDevice, 1, &slot.mFence, VK_TRUE, UINT64_MAX);
+		waitSlot(slot);
 		mPresentSubmitted = true;
 
 		const bool bgra = (mSwapchainFormat == VK_FORMAT_B8G8R8A8_UNORM);

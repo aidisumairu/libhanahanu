@@ -15,7 +15,9 @@
 #include <imgui_impl_sdl3.h>
 
 #include <chrono>
+#include <cstring>
 #include <format>
+#include <string>
 
 
 namespace
@@ -74,6 +76,8 @@ namespace hanahanu::platform::gpu
 			return fail("can't create the device", result);
 		if (SUCCEEDED(mDevice.As(&mInfoQueue)))
 			HANAHANU_LOG_INFO("d3d11 backend: the debug layer is on, its messages logged at each present");
+		if (FAILED(mContext.As(&mAnnotation)))
+			mAnnotation.Reset();			// (the Direct3D 11.0 runtime: no markers)
 
 		// The capabilities (docs/GRAPHICS_BACKENDS.md 2.1, 4.1): the highest device interface, the optional features
 		// queried, the tier from them
@@ -205,6 +209,7 @@ namespace hanahanu::platform::gpu
 		mFrameLatency = nullptr;
 		mSwapFlags = 0;
 		mSwapChain.Reset();
+		mAnnotation.Reset();
 		mContext.Reset();
 		mDevice.Reset();
 		mCaps = {};
@@ -346,6 +351,20 @@ namespace hanahanu::platform::gpu
 		mGameTexture = texture;
 		mGameWidth = width;
 		mGameHeight = height;
+	}
+
+	void D3d11Backend::beginMarker(const char* name)
+	{
+		if (nullptr == mAnnotation)
+			return;
+		const std::wstring wide(name, name + std::strlen(name));		// (the names are ASCII)
+		mAnnotation->BeginEvent(wide.c_str());
+	}
+
+	void D3d11Backend::endMarker()
+	{
+		if (nullptr != mAnnotation)
+			mAnnotation->EndEvent();
 	}
 
 	void D3d11Backend::startTiming()

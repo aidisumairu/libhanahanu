@@ -13,6 +13,10 @@
 *	Capabilities (docs/GRAPHICS_BACKENDS.md 6): the version used is the lower of the instance's (1.3) and the device's;
 *	features queried with vkGetPhysicalDeviceFeatures2 and enabled only where used (dynamic rendering: core on 1.3,
 *	VK_KHR_dynamic_rendering on 1.2; for an extension's drawing). Memory through VulkanMemoryAllocator (getAllocator).
+*	The frames' sync: one timeline semaphore (1.2 core), each slot waiting for the value its last submission signals;
+*	the floor's a fence per slot. Barriers through pipelineBarrier: synchronization2 (1.3 core, VK_KHR_synchronization2
+*	on 1.2; submitted with vkQueueSubmit2 too) where the device has it, else the legacy calls. Markers: VK_EXT_debug_utils'
+*	labels where the instance has it.
 */
 
 #pragma once
@@ -50,6 +54,8 @@ namespace hanahanu::platform::gpu
 
 		void uploadOverlay(const Framebuffer* overlay) override;
 		double getGpuMs() const override				{ return mGpuMs; }
+		void beginMarker(const char* name) override;	// (begins the pass's recording, as beginRecording)
+		void endMarker() override;
 
 		bool startImGui() override;
 		void stopImGui() override;
@@ -107,6 +113,10 @@ namespace hanahanu::platform::gpu
 		VkCommandBuffer beginRecording();							// the pass's command buffer
 		void submitAndWait();										// the recording so far, done (no swapchain image)
 		void barrier(VkCommandBuffer commands, Texture& texture, VkImageLayout layout);
+		// Image barriers in synchronization2's form: vkCmdPipelineBarrier2 where the device has it (BackendCaps::
+		// mEnhancedBarriers), else one vkCmdPipelineBarrier with the masks' classic bits (the same values; none: top /
+		// bottom of the pipe)
+		void pipelineBarrier(VkCommandBuffer commands, const VkImageMemoryBarrier2* barriers, uint32 count);
 		// `texture` (in its read layout) presented instead of the uploaded image, uploads ignored meanwhile; null: the
 		// uploaded image again. Called after each drawing: a new image view is named in the present sets then (after
 		// waiting for the device). The extension keeps the texture alive until it calls setGameTexture(nullptr).
@@ -118,7 +128,8 @@ namespace hanahanu::platform::gpu
 			VkCommandBuffer mCommands = VK_NULL_HANDLE;
 			VkCommandBuffer mUploads = VK_NULL_HANDLE;		// uploads recorded while the present pass is open
 			VkSemaphore mImageAvailable = VK_NULL_HANDLE;
-			VkFence mFence = VK_NULL_HANDLE;
+			VkFence mFence = VK_NULL_HANDLE;				// (the floor's: no timeline semaphore)
+			uint64 mTimelineValue = 0;						// what its last submission signals on mTimeline; 0: none yet
 			Buffer mStaging;
 			VkDeviceSize mStagingUsed = 0;
 		};
@@ -133,6 +144,7 @@ namespace hanahanu::platform::gpu
 		VkCommandBuffer transferCommands();							// the recording, or its uploads during the present pass
 		// The slot's recording (its uploads first) submitted: with the acquired image's semaphores when `present`
 		void submitSlot(bool present);
+		void waitSlot(const Slot& slot);			// its last submission done (the timeline's value or its fence)
 		// Into this slot's staging buffer; UINT64_MAX if it's full during the present pass (the upload skipped)
 		VkDeviceSize stage(const void* data, VkDeviceSize size);
 		void updateDescriptors();
@@ -167,6 +179,9 @@ namespace hanahanu::platform::gpu
 		// Frames in flight
 		static constexpr int SLOT_COUNT = 2;
 		std::array<Slot, SLOT_COUNT> mSlots;
+		VkSemaphore mTimeline = VK_NULL_HANDLE;		// BackendCaps::mTimelineSync's
+		uint64 mTimelineNext = 0;					// the last value signalled
+		bool mDebugUtils = false;					// the instance has VK_EXT_debug_utils (the markers)
 		int mSlot = 0;
 		bool mRecording = false;
 		bool mUploadRecording = false;

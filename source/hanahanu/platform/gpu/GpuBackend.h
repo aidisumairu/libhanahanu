@@ -136,6 +136,13 @@ namespace hanahanu::platform::gpu
 		// driver's own)
 		virtual double getCpuWaitMs() const								{ return -1.0; }
 
+		// Debug markers (docs/GRAPHICS_BACKENDS.md 2.5) around the work recorded until the matching endMarker, for RenderDoc,
+		// PIX and the drivers' tools: GL debug groups (4.3 / KHR_debug), D3D11 annotations, D3D12 command-list events, Vulkan
+		// debug-utils labels (VK_EXT_debug_utils); nothing where there are none. Within a pass (the backend's own; an engine's
+		// extension's, once it has started recording): ScopedMarker
+		virtual void beginMarker(const char* name)						{ (void)name; }
+		virtual void endMarker()										{}
+
 		// Dear ImGui (the SDL3 platform backend and this backend's renderer backend); the ImGui context exists
 		virtual bool startImGui() = 0;
 		virtual void stopImGui() = 0;
@@ -156,6 +163,19 @@ namespace hanahanu::platform::gpu
 
 	private:
 		std::unique_ptr<BackendExtension> mExtension;
+	};
+
+	// A debug marker for a scope: GpuBackend::beginMarker now, endMarker at its end
+	class ScopedMarker
+	{
+	public:
+		ScopedMarker(GpuBackend& backend, const char* name) : mBackend(backend)	{ mBackend.beginMarker(name); }
+		~ScopedMarker()													{ mBackend.endMarker(); }
+		ScopedMarker(const ScopedMarker&) = delete;
+		ScopedMarker& operator=(const ScopedMarker&) = delete;
+
+	private:
+		GpuBackend& mBackend;
 	};
 
 	// The backend's object (not started); null for a backend this build doesn't have (the Direct3D ones off Windows)

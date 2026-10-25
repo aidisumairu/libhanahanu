@@ -184,12 +184,38 @@ namespace hanahanu::platform::gpu
 	using GLDEBUGPROC = void (HANAHANU_GL_API*)(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length,
 		const GLchar* message, const void* user);
 
-	// Optional: timer queries (OpenGL 3.3; not in OpenGL ES 3.0), the version and extension queries, the debug output
-	// (OpenGL 4.3 / KHR_debug), null where missing
+	inline constexpr GLenum GL_DEBUG_SOURCE_APPLICATION = 0x824A;
+	// Persistent mapping, sync objects, samplers (the 4.x paths: docs/GRAPHICS_BACKENDS.md 3.3)
+	using GLsync = struct __GLsync*;
+	inline constexpr GLbitfield GL_MAP_WRITE_BIT = 0x0002;
+	inline constexpr GLbitfield GL_MAP_PERSISTENT_BIT = 0x0040;
+	inline constexpr GLbitfield GL_MAP_COHERENT_BIT = 0x0080;
+	inline constexpr GLenum GL_SYNC_GPU_COMMANDS_COMPLETE = 0x9117;
+	inline constexpr GLbitfield GL_SYNC_FLUSH_COMMANDS_BIT = 0x0001;
+	inline constexpr GLenum GL_TIMEOUT_EXPIRED = 0x911B;
+	inline constexpr GLenum GL_WAIT_FAILED = 0x911D;
+
+	// Optional: timer queries (OpenGL 3.3; not in OpenGL ES 3.0), the version and extension queries, the debug output and
+	// groups (OpenGL 4.3 / KHR_debug), buffer storage (4.4 / ARB_buffer_storage) with mapping and sync objects (3.0, 3.2),
+	// base-vertex draws (3.2), immutable textures (4.2 / ARB_texture_storage; ES 3.0), sampler objects (3.3; ES 3.0);
+	// null where missing
 	#define HANAHANU_GL_OPTIONAL_FUNCTIONS(X) \
 		X(GetIntegerv, void, (GLenum name, GLint* values)) \
 		X(GetStringi, const GLubyte*, (GLenum name, GLuint index)) \
 		X(DebugMessageCallback, void, (GLDEBUGPROC callback, const void* user)) \
+		X(PushDebugGroup, void, (GLenum source, GLuint id, GLsizei length, const GLchar* message)) \
+		X(PopDebugGroup, void, ()) \
+		X(BufferStorage, void, (GLenum target, ptrdiff_t size, const void* data, GLbitfield flags)) \
+		X(MapBufferRange, void*, (GLenum target, ptrdiff_t offset, ptrdiff_t length, GLbitfield access)) \
+		X(FenceSync, GLsync, (GLenum condition, GLbitfield flags)) \
+		X(ClientWaitSync, GLenum, (GLsync sync, GLbitfield flags, GLuint64 timeout)) \
+		X(DeleteSync, void, (GLsync sync)) \
+		X(DrawElementsBaseVertex, void, (GLenum mode, GLsizei count, GLenum type, const void* indices, GLint baseVertex)) \
+		X(TexStorage2D, void, (GLenum target, GLsizei levels, GLenum format, GLsizei width, GLsizei height)) \
+		X(GenSamplers, void, (GLsizei count, GLuint* samplers)) \
+		X(DeleteSamplers, void, (GLsizei count, const GLuint* samplers)) \
+		X(BindSampler, void, (GLuint unit, GLuint sampler)) \
+		X(SamplerParameteri, void, (GLuint sampler, GLenum name, GLint value)) \
 		X(GenQueries, void, (GLsizei count, GLuint* queries)) \
 		X(DeleteQueries, void, (GLsizei count, const GLuint* queries)) \
 		X(BeginQuery, void, (GLenum target, GLuint query)) \

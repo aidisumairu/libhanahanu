@@ -16,7 +16,14 @@ namespace hanahanu::platform::gpu
 
 	#define HANAHANU_VK_GLOBAL_FUNCTIONS(X) \
 		X(vkCreateInstance) \
-		X(vkEnumerateInstanceVersion)
+		X(vkEnumerateInstanceVersion) \
+		X(vkEnumerateInstanceExtensionProperties)
+
+	// Optional instance functions: VK_EXT_debug_utils' (the markers, object names) when the instance has it; else null
+	#define HANAHANU_VK_OPTIONAL_INSTANCE_FUNCTIONS(X) \
+		X(vkCmdBeginDebugUtilsLabelEXT) \
+		X(vkCmdEndDebugUtilsLabelEXT) \
+		X(vkSetDebugUtilsObjectNameEXT)
 
 	#define HANAHANU_VK_INSTANCE_FUNCTIONS(X) \
 		X(vkDestroyInstance) \
@@ -116,10 +123,16 @@ namespace hanahanu::platform::gpu
 		X(vkGetQueryPoolResults)
 
 	// Optional device functions (BackendCaps says which are there): the core name where the device's version has it,
-	// else the extension's alias; null when neither is enabled
+	// else the extension's alias; null when neither is enabled. Vulkan 1.3's: dynamic rendering, synchronization2
 	#define HANAHANU_VK_OPTIONAL_DEVICE_FUNCTIONS(X) \
 		X(vkCmdBeginRendering, vkCmdBeginRenderingKHR) \
-		X(vkCmdEndRendering, vkCmdEndRenderingKHR)
+		X(vkCmdEndRendering, vkCmdEndRenderingKHR) \
+		X(vkCmdPipelineBarrier2, vkCmdPipelineBarrier2KHR) \
+		X(vkQueueSubmit2, vkQueueSubmit2KHR)
+	// Vulkan 1.2's: timeline semaphores
+	#define HANAHANU_VK_OPTIONAL_DEVICE_FUNCTIONS_12(X) \
+		X(vkWaitSemaphores, vkWaitSemaphoresKHR) \
+		X(vkGetSemaphoreCounterValue, vkGetSemaphoreCounterValueKHR)
 
 	struct VulkanFunctions
 	{
@@ -127,18 +140,22 @@ namespace hanahanu::platform::gpu
 		#define HANAHANU_VK_MEMBER(name) PFN_##name name = nullptr;
 		HANAHANU_VK_GLOBAL_FUNCTIONS(HANAHANU_VK_MEMBER)
 		HANAHANU_VK_INSTANCE_FUNCTIONS(HANAHANU_VK_MEMBER)
+		HANAHANU_VK_OPTIONAL_INSTANCE_FUNCTIONS(HANAHANU_VK_MEMBER)
 		HANAHANU_VK_DEVICE_FUNCTIONS(HANAHANU_VK_MEMBER)
 		#define HANAHANU_VK_OPTIONAL_MEMBER(name, alias) PFN_##name name = nullptr;
 		HANAHANU_VK_OPTIONAL_DEVICE_FUNCTIONS(HANAHANU_VK_OPTIONAL_MEMBER)
+		HANAHANU_VK_OPTIONAL_DEVICE_FUNCTIONS_12(HANAHANU_VK_OPTIONAL_MEMBER)
 		#undef HANAHANU_VK_OPTIONAL_MEMBER
 		#undef HANAHANU_VK_MEMBER
 
-		// Each false with the first missing function's name (vkEnumerateInstanceVersion may be missing: Vulkan 1.0)
+		// Each false with the first missing function's name (vkEnumerateInstanceVersion may be missing: Vulkan 1.0); the
+		// optional instance functions stay null when missing
 		bool loadGlobal(std::string* outError);
 		bool loadInstance(VkInstance instance, std::string* outError);
 		bool loadDevice(VkDevice device, std::string* outError);
-		// The optional ones (after loadDevice), by their core names when `core` (the device's version has them)
-		void loadOptionalDevice(VkDevice device, bool core);
+		// The optional ones (after loadDevice), by their core names when the device's version has them (`core13`: 1.3's,
+		// `core12`: 1.2's), else the aliases
+		void loadOptionalDevice(VkDevice device, bool core13, bool core12);
 	};
 
 }

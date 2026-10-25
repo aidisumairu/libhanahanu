@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <string>
 #include <d3d12sdklayers.h>
 #include <format>
 
@@ -384,6 +385,21 @@ namespace hanahanu::platform::gpu
 	ID3D12GraphicsCommandList* D3d12Backend::getCommandList()
 	{
 		return beginRecording() ? mList.Get() : nullptr;
+	}
+
+	void D3d12Backend::beginMarker(const char* name)
+	{
+		// (metadata 0: a UTF-16 string, as PIX's own events and RenderDoc read them)
+		if (!beginRecording())
+			return;
+		const std::wstring wide(name, name + std::strlen(name));		// (the names are ASCII)
+		mList->BeginEvent(0, wide.c_str(), UINT((wide.size() + 1) * sizeof(wchar_t)));
+	}
+
+	void D3d12Backend::endMarker()
+	{
+		if (mRecording)
+			mList->EndEvent();
 	}
 
 	void D3d12Backend::submit()

@@ -42,8 +42,11 @@ namespace hanahanu::platform::gpu
 	// The debug layer: on in Debug builds (docs/GRAPHICS_BACKENDS.md 2.5), and in any build with HANAHANU_D3D_DEBUG set
 	bool wantDebugLayer();
 
-	// The DXGI factory (1.2 at least: the d3d11 floor) and its version ("DXGI 1.6" …); the adapter: the high-performance
-	// one when the factory can say (DXGI 1.6), else null (the default adapter)
+	// WARP asked for: HANAHANU_WARP set in the environment (not "0")
+	bool wantWarp();
+	// The DXGI factory (1.2 at least: the d3d11 floor) and its version ("DXGI 1.6" …); the adapter: WARP when asked for
+	// (DXGI 1.4's EnumWarpAdapter), else the high-performance one when the factory can say (DXGI 1.6), else null (the
+	// default adapter)
 	bool createFactory(Microsoft::WRL::ComPtr<IDXGIFactory2>& factory, std::string& version);
 	Microsoft::WRL::ComPtr<IDXGIAdapter1> pickAdapter(IDXGIFactory2* factory);
 	bool supportsTearing(IDXGIFactory2* factory);		// DXGI 1.5's ALLOW_TEARING, queried

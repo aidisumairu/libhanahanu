@@ -16,6 +16,7 @@
 #include <bit>
 #include <cstring>
 #include <format>
+#include <string_view>
 #include <vector>
 
 
@@ -167,13 +168,23 @@ void main()
 			mGl.GetIntegerv(GL_CONTEXT_FLAGS, &flags);
 			mGl.GetIntegerv(GL_NUM_EXTENSIONS, &extensionCount);
 		}
-		bool khrDebug = false;
+		bool khrDebug = false, bufferStorage = false, textureStorage = false;
 		for (GLint i = 0; i < extensionCount && nullptr != mGl.GetStringi; ++i)
 		{
 			const GLubyte* name = mGl.GetStringi(GL_EXTENSIONS, GLuint(i));
-			khrDebug = khrDebug || (nullptr != name && std::strcmp(reinterpret_cast<const char*>(name), "GL_KHR_debug") == 0);
+			const std::string_view extension = (nullptr != name) ? reinterpret_cast<const char*>(name) : "";
+			khrDebug = khrDebug || extension == "GL_KHR_debug";
+			bufferStorage = bufferStorage || extension == "GL_ARB_buffer_storage";
+			textureStorage = textureStorage || extension == "GL_ARB_texture_storage";
 		}
-		khrDebug = khrDebug || (!mEs && (major > 4 || (major == 4 && minor >= 3)));
+		const auto atLeast = [&](GLint wantMajor, GLint wantMinor) { return !mEs && (major > wantMajor || (major == wantMajor && minor >= wantMinor)); };
+		khrDebug = khrDebug || atLeast(4, 3);
+		// The 4.x paths (docs/GRAPHICS_BACKENDS.md 3.2, 3.3), each queried: buffer storage (4.4) for persistent mapping (the
+		// desktop only: ES 3.0 has none), immutable textures (4.2; core in ES 3.0); sync objects are 3.2 / ES 3.0 core
+		bufferStorage = (bufferStorage || atLeast(4, 4)) && nullptr != mGl.BufferStorage && nullptr != mGl.MapBufferRange
+			&& nullptr != mGl.FenceSync && nullptr != mGl.ClientWaitSync && nullptr != mGl.DeleteSync && nullptr != mGl.DrawElementsBaseVertex;
+		mTextureStorage = (textureStorage || atLeast(4, 2) || mEs) && nullptr != mGl.TexStorage2D;
+		mDebugGroups = khrDebug && nullptr != mGl.PushDebugGroup && nullptr != mGl.PopDebugGroup;
 		// The debug output where the context is a debug one: its messages logged as they come
 		const bool debugOutput = khrDebug && (flags & GL_CONTEXT_FLAG_DEBUG_BIT) != 0 && nullptr != mGl.DebugMessageCallback;
 		if (debugOutput)
@@ -183,13 +194,14 @@ void main()
 			mGl.DebugMessageCallback(logDebugMessage, nullptr);
 		}
 		BackendCaps caps;
-		caps.mTimelineSync = false;			// (sync objects exist from 3.2; not used)
+		caps.mPersistentMapping = bufferStorage;
+		caps.mTimelineSync = bufferStorage;			// (sync objects: what the persistent rings wait on)
 		caps.mShaderModel = mEs ? 0x30 : 0x33;		// GLSL 3.30 / ES 3.00: the floor's shaders on every context
-		// shortcut: the 4.x paths (DSA, immutable storage, persistent mapping, SPIR-V) aren't written: every context
-		// runs the floor's, so the tier stays Floor until they are
-		caps.mTier = Tier::Floor;
-		caps.mApi = std::format("OpenGL{} {}.{} {}context; KHR_debug {}", mEs ? " ES" : "", major, minor, mEs ? "" : "core ",
-			debugOutput ? "on (debug context)" : khrDebug ? "available" : "no");
+		// shortcut: DSA (4.5), SPIR-V (4.6) and GPU-driven draws aren't written (bind-to-edit, GLSL); the tier is Mid with
+		// persistent mapping and immutable textures
+		caps.mTier = (caps.mPersistentMapping && mTextureStorage) ? Tier::Mid : Tier::Floor;
+		caps.mApi = std::format("OpenGL{} {}.{} {}context; KHR_debug {}; texture storage {}", mEs ? " ES" : "", major, minor, mEs ? "" : "core ",
+			debugOutput ? "on (debug context)" : khrDebug ? "available" : "no", mTextureStorage ? "yes" : "no");
 		BackendCaps floor;
 		floor.mShaderModel = caps.mShaderModel;
 		setCaps(std::move(caps), std::move(floor));
@@ -391,6 +403,18 @@ void main()
 		mGameTexture = texture;
 		mGameWidth = width;
 		mGameHeight = height;
+	}
+
+	void OpenGlBackend::beginMarker(const char* name)
+	{
+		if (mDebugGroups)
+			mGl.PushDebugGroup(GL_DEBUG_SOURCE_APPLICATION, 0, -1, name);
+	}
+
+	void OpenGlBackend::endMarker()
+	{
+		if (mDebugGroups)
+			mGl.PopDebugGroup();
 	}
 
 	void OpenGlBackend::startTiming()
