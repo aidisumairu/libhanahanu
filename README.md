@@ -4,6 +4,9 @@ The base shared by **Hanatoka Engine** (native rebuilds of Windows XP-era PC gam
 consoles): what both engines need and nothing that belongs to one kind of game. Each engine has it as the `libhanahanu`
 git submodule. MIT; by aidisumairu.
 
+State (2026-10-25): Hanatoka runs on it (its three AirStrike games: every backend, the dev mode); Hanuka adopts it in
+its own session. The gaps against the graphics reference are listed below.
+
 ## What is in it
 
 | Library | Contents |
@@ -75,3 +78,21 @@ cmake --build --preset msvc-debug
 ```
 
 The engines build it as part of themselves (`add_subdirectory`).
+
+## Credits and licenses
+
+libhanahanu is by **aidisumairu** (MIT, [LICENSE](LICENSE)). It builds on (none of it in this repo; an engine's
+packages ship their notices):
+
+| Library | Version | Used for | License |
+|---|---|---|---|
+| [SDL3](https://libsdl.org) | 3.4.18 | the platform layer: window, input, gamepads, audio, dialogs | zlib (Sam Lantinga and contributors) |
+| [Dear ImGui](https://github.com/ocornut/imgui) | 1.92.9b (docking) | the dev mode's windows | MIT (Omar Cornut) |
+| [Vulkan headers](https://github.com/KhronosGroup/Vulkan-Headers) | Vulkan SDK 1.4 | the vulkan backend (the API loaded at run time) | Apache-2.0 or MIT (The Khronos Group) |
+| [VulkanMemoryAllocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) | 3.4.0 | the vulkan backend's memory | MIT (Advanced Micro Devices) |
+| [D3D12MemoryAllocator](https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator) | 3.2.0 | the d3d12 backend's memory | MIT (Advanced Micro Devices) |
+| [DirectX 12 Agility SDK](https://devblogs.microsoft.com/directx/directx12agility/) | 1.619.6 | the d3d12 backend's runtime (`D3D12\` beside the executable) | Microsoft's DirectX SDK license |
+| [volk](https://github.com/zeux/volk) | 1.4.350 | in `deps/`, not used yet | MIT (Arseny Kapoulkine) |
+
+Build tools: the Windows SDK's FXC and DXC, the Vulkan SDK's glslangValidator (with `HANAHANU_BUILD_SHADERS=ON`). The
+PNG writer and SHA-1 in `hanahanu::core` are its own.
