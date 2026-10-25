@@ -46,6 +46,8 @@ namespace hanahanu::platform::gpu
 		// Immutable textures (glTexStorage2D: 4.2 / ARB_texture_storage, ES 3.0), off with HANAHANU_FORCE_FLOOR; persistent
 		// mapping: getCaps().mPersistentMapping
 		bool hasTextureStorage() const					{ return mTextureStorage && !mCaps.mForcedFloor; }
+		// GL_TEXTURE_MAX_ANISOTROPY's highest (4.6 / ARB_ or EXT_texture_filter_anisotropic), 1 without
+		float getMaxAnisotropy() const					{ return mMaxAnisotropy; }
 		void setGameTexture(GLuint texture, int width, int height);
 		void startTiming();						// at the pass's first GPU work (the GPU time per present)
 		void uploadOverlay(const Framebuffer* overlay) override;
@@ -77,6 +79,7 @@ namespace hanahanu::platform::gpu
 		bool mEs = false;						// OpenGL ES (Android)
 		bool mDebugGroups = false;				// KHR_debug's groups (the markers)
 		bool mTextureStorage = false;			// hasTextureStorage's query
+		float mMaxAnisotropy = 1.0f;
 		bool mDsa = false;						// direct state access (4.5 / ARB_direct_state_access) for the textures
 		bool mSpirv = false;					// the program from SPIR-V (4.6 / ARB_gl_spirv); GLSL if it fails
 		std::string mDescription;

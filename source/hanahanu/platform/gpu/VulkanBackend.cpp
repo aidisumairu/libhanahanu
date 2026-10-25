@@ -284,8 +284,13 @@ namespace hanahanu::platform::gpu
 		queueInfo.queueFamilyIndex = mQueueFamily;
 		queueInfo.queueCount = 1;
 		queueInfo.pQueuePriorities = &priority;
+		// Anisotropic filtering (1.0 core, at the floor too): an extension's samplers may ask for it
+		VkPhysicalDeviceFeatures enable10 = {};
+		enable10.samplerAnisotropy = features.features.samplerAnisotropy;
+		mMaxAnisotropy = enable10.samplerAnisotropy ? chosen.limits.maxSamplerAnisotropy : 1.0f;
 		VkDeviceCreateInfo deviceInfo { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
 		deviceInfo.pNext = enabled;
+		deviceInfo.pEnabledFeatures = &enable10;
 		deviceInfo.queueCreateInfoCount = 1;
 		deviceInfo.pQueueCreateInfos = &queueInfo;
 		deviceInfo.enabledExtensionCount = uint32(deviceExtensions.size());

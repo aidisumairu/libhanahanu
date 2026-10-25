@@ -188,7 +188,7 @@ void main()
 			mGl.GetIntegerv(GL_CONTEXT_FLAGS, &flags);
 			mGl.GetIntegerv(GL_NUM_EXTENSIONS, &extensionCount);
 		}
-		bool khrDebug = false, bufferStorage = false, textureStorage = false, dsa = false, spirv = false;
+		bool khrDebug = false, bufferStorage = false, textureStorage = false, dsa = false, spirv = false, anisotropic = false;
 		for (GLint i = 0; i < extensionCount && nullptr != mGl.GetStringi; ++i)
 		{
 			const GLubyte* name = mGl.GetStringi(GL_EXTENSIONS, GLuint(i));
@@ -198,6 +198,7 @@ void main()
 			textureStorage = textureStorage || extension == "GL_ARB_texture_storage";
 			dsa = dsa || extension == "GL_ARB_direct_state_access";
 			spirv = spirv || extension == "GL_ARB_gl_spirv";
+			anisotropic = anisotropic || extension == "GL_ARB_texture_filter_anisotropic" || extension == "GL_EXT_texture_filter_anisotropic";
 		}
 		const auto atLeast = [&](GLint wantMajor, GLint wantMinor) { return !mEs && (major > wantMajor || (major == wantMajor && minor >= wantMinor)); };
 		khrDebug = khrDebug || atLeast(4, 3);
@@ -206,6 +207,10 @@ void main()
 		bufferStorage = (bufferStorage || atLeast(4, 4)) && nullptr != mGl.BufferStorage && nullptr != mGl.MapBufferRange
 			&& nullptr != mGl.FenceSync && nullptr != mGl.ClientWaitSync && nullptr != mGl.DeleteSync && nullptr != mGl.DrawElementsBaseVertex;
 		mTextureStorage = (textureStorage || atLeast(4, 2) || mEs) && nullptr != mGl.TexStorage2D;
+		// Anisotropic filtering (4.6, or the ARB / EXT extension; WebGL's EXT too): its highest
+		mMaxAnisotropy = 1.0f;
+		if ((anisotropic || atLeast(4, 6)) && nullptr != mGl.GetFloatv)
+			mGl.GetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY, &mMaxAnisotropy);
 		mDebugGroups = khrDebug && nullptr != mGl.PushDebugGroup && nullptr != mGl.PopDebugGroup;
 		// The target's ways (docs/GRAPHICS_BACKENDS.md 3.2, 3.3): DSA (4.5) for the backend's textures (immutable storage),
 		// SPIR-V (4.6) for its program; neither at the forced floor (bind-to-edit, GLSL 3.30)

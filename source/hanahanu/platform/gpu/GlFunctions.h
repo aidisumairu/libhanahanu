@@ -91,11 +91,14 @@ namespace hanahanu::platform::gpu
 	inline constexpr GLenum GL_DEBUG_SEVERITY_LOW = 0x9148;
 	inline constexpr GLenum GL_NEAREST = 0x2600;
 	inline constexpr GLenum GL_LINEAR = 0x2601;
+	inline constexpr GLenum GL_LINEAR_MIPMAP_NEAREST = 0x2701;
 	inline constexpr GLenum GL_LINEAR_MIPMAP_LINEAR = 0x2703;
 	inline constexpr GLenum GL_TEXTURE_MAG_FILTER = 0x2800;
 	inline constexpr GLenum GL_TEXTURE_MIN_FILTER = 0x2801;
 	inline constexpr GLenum GL_TEXTURE_WRAP_S = 0x2802;
 	inline constexpr GLenum GL_TEXTURE_WRAP_T = 0x2803;
+	inline constexpr GLenum GL_TEXTURE_MAX_ANISOTROPY = 0x84FE;			// (4.6 / ARB_ or EXT_texture_filter_anisotropic)
+	inline constexpr GLenum GL_MAX_TEXTURE_MAX_ANISOTROPY = 0x84FF;
 	inline constexpr GLenum GL_REPEAT = 0x2901;
 	inline constexpr GLenum GL_COLOR_BUFFER_BIT = 0x4000;
 	inline constexpr GLenum GL_FUNC_ADD = 0x8006;
@@ -198,8 +201,9 @@ namespace hanahanu::platform::gpu
 
 	// Optional: timer queries (OpenGL 3.3; not in OpenGL ES 3.0), the version and extension queries, the debug output and
 	// groups (OpenGL 4.3 / KHR_debug), buffer storage (4.4 / ARB_buffer_storage) with mapping and sync objects (3.0, 3.2),
-	// base-vertex draws (3.2), immutable textures (4.2 / ARB_texture_storage; ES 3.0), sampler objects (3.3; ES 3.0),
-	// direct state access (4.5 / ARB_direct_state_access, the textures' part), SPIR-V shaders (4.6 / ARB_gl_spirv:
+	// base-vertex draws (3.2), immutable textures (4.2 / ARB_texture_storage; ES 3.0), sampler objects (3.3; ES 3.0) and
+	// the float parameters anisotropic filtering takes,
+	// anisotropic filtering's float parameters (1.0 / 1.1), direct state access (4.5 / ARB_direct_state_access, the textures' part), SPIR-V shaders (4.6 / ARB_gl_spirv:
 	// glSpecializeShaderARB loaded where the core name is missing); null where missing
 	#define HANAHANU_GL_OPTIONAL_FUNCTIONS(X) \
 		X(GetIntegerv, void, (GLenum name, GLint* values)) \
@@ -218,6 +222,9 @@ namespace hanahanu::platform::gpu
 		X(DeleteSamplers, void, (GLsizei count, const GLuint* samplers)) \
 		X(BindSampler, void, (GLuint unit, GLuint sampler)) \
 		X(SamplerParameteri, void, (GLuint sampler, GLenum name, GLint value)) \
+		X(SamplerParameterf, void, (GLuint sampler, GLenum name, GLfloat value)) \
+		X(TexParameterf, void, (GLenum target, GLenum name, GLfloat value)) \
+		X(GetFloatv, void, (GLenum name, GLfloat* values)) \
 		X(GenQueries, void, (GLsizei count, GLuint* queries)) \
 		X(DeleteQueries, void, (GLsizei count, const GLuint* queries)) \
 		X(BeginQuery, void, (GLenum target, GLuint query)) \

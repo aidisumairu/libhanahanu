@@ -96,6 +96,8 @@ namespace hanahanu::platform::gpu
 		VulkanFunctions& getVk()						{ return mVk; }
 		VkDevice getDevice() const						{ return mDevice; }
 		VkPhysicalDevice getPhysicalDevice() const		{ return mPhysicalDevice; }
+		// The samplers' anisotropy at most: samplerAnisotropy (1.0 core) enabled where the device has it, else 1
+		float getMaxAnisotropy() const					{ return mMaxAnisotropy; }
 		// An extension's own images and buffers: vmaCreateImage / vmaCreateBuffer on it
 		VmaAllocator getAllocator() const				{ return mAllocator; }
 		VkSampler getNearestSampler() const				{ return mNearest; }
@@ -187,6 +189,7 @@ namespace hanahanu::platform::gpu
 		uint64 mTimelineNext = 0;					// the last value signalled
 		bool mDebugUtils = false;					// the instance has VK_EXT_debug_utils (the markers)
 		bool mMemoryBudget = false;					// VK_EXT_memory_budget enabled (VMA's budget the OS's, else its estimate)
+		float mMaxAnisotropy = 1.0f;
 		int mSlot = 0;
 		uint32 mPresented = 0;
 		bool mRecording = false;
