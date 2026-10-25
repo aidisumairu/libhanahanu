@@ -12,7 +12,7 @@
 *
 *	Capabilities (docs/GRAPHICS_BACKENDS.md 6): the version used is the lower of the instance's (1.3) and the device's;
 *	features queried with vkGetPhysicalDeviceFeatures2 and enabled only where used (dynamic rendering: core on 1.3,
-*	VK_KHR_dynamic_rendering on 1.2; for an extension's drawing). Memory through VulkanMemoryAllocator (getAllocator).
+*	VK_KHR_dynamic_rendering on 1.2; the present pass and ImGui on it, a render pass at the floor; an extension's drawing). Memory through VulkanMemoryAllocator (getAllocator).
 *	The frames' sync: one timeline semaphore (1.2 core), each slot waiting for the value its last submission signals;
 *	the floor's a fence per slot. Barriers through pipelineBarrier: synchronization2 (1.3 core, VK_KHR_synchronization2
 *	on 1.2; submitted with vkQueueSubmit2 too) where the device has it, else the legacy calls. Markers: VK_EXT_debug_utils'
@@ -102,8 +102,8 @@ namespace hanahanu::platform::gpu
 		bool isInPresentPass() const					{ return mInPresentPass; }
 		VkShaderModule createShaderModule(const uint32_t* code, size_t size);
 		// A triangle strip over the viewport (4 vertices, the quad vertex shader: uv 0..1), no blending; viewport and
-		// scissor dynamic
-		bool createQuadPipeline(VkShaderModule fragment, VkPipelineLayout layout, VkRenderPass pass, VkPipeline& pipeline);
+		// scissor dynamic. A null `pass`: for dynamic rendering into `format` (BackendCaps::mDynamicRendering)
+		bool createQuadPipeline(VkShaderModule fragment, VkPipelineLayout layout, VkRenderPass pass, VkPipeline& pipeline, VkFormat format = VK_FORMAT_UNDEFINED);
 		bool createTexture(Texture& texture, int width, int height, VkFormat format, Kind kind);
 		void destroyTexture(Texture& texture);
 		// Makes `texture` at least / exactly that size (after waiting for the device); true if it was re-made
@@ -149,6 +149,9 @@ namespace hanahanu::platform::gpu
 		// Into this slot's staging buffer; UINT64_MAX if it's full during the present pass (the upload skipped)
 		VkDeviceSize stage(const void* data, VkDeviceSize size);
 		void updateDescriptors();
+		// The present pass: a render pass at the floor, dynamic rendering (with the swapchain image's barriers) above it
+		void presentBarrier(VkCommandBuffer commands, VkImageLayout from, VkImageLayout to);
+		void endPresentPass(VkCommandBuffer commands);
 
 	private:
 		VulkanFunctions mVk;

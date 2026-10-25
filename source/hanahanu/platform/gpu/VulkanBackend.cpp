@@ -460,7 +460,8 @@ namespace hanahanu::platform::gpu
 		mSwapchainImages.resize(count);
 		mVk.vkGetSwapchainImagesKHR(mDevice, mSwapchain, &count, mSwapchainImages.data());
 
-		if (VK_NULL_HANDLE == mPresentPass)
+		// The floor's present pass (dynamic rendering needs none)
+		if (VK_NULL_HANDLE == mPresentPass && !mCaps.mDynamicRendering)
 		{
 			VkAttachmentDescription attachment {};
 			attachment.format = mSwapchainFormat;
@@ -507,16 +508,19 @@ namespace hanahanu::platform::gpu
 			VkImageView view = VK_NULL_HANDLE;
 			mVk.vkCreateImageView(mDevice, &viewInfo, nullptr, &view);
 			mSwapchainViews.push_back(view);
-			VkFramebufferCreateInfo framebufferInfo { VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO };
-			framebufferInfo.renderPass = mPresentPass;
-			framebufferInfo.attachmentCount = 1;
-			framebufferInfo.pAttachments = &view;
-			framebufferInfo.width = extent.width;
-			framebufferInfo.height = extent.height;
-			framebufferInfo.layers = 1;
-			VkFramebuffer framebuffer = VK_NULL_HANDLE;
-			mVk.vkCreateFramebuffer(mDevice, &framebufferInfo, nullptr, &framebuffer);
-			mSwapchainFramebuffers.push_back(framebuffer);
+			if (VK_NULL_HANDLE != mPresentPass)
+			{
+				VkFramebufferCreateInfo framebufferInfo { VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO };
+				framebufferInfo.renderPass = mPresentPass;
+				framebufferInfo.attachmentCount = 1;
+				framebufferInfo.pAttachments = &view;
+				framebufferInfo.width = extent.width;
+				framebufferInfo.height = extent.height;
+				framebufferInfo.layers = 1;
+				VkFramebuffer framebuffer = VK_NULL_HANDLE;
+				mVk.vkCreateFramebuffer(mDevice, &framebufferInfo, nullptr, &framebuffer);
+				mSwapchainFramebuffers.push_back(framebuffer);
+			}
 			VkSemaphore semaphore = VK_NULL_HANDLE;
 			mVk.vkCreateSemaphore(mDevice, &semaphoreInfo, nullptr, &semaphore);
 			mRenderFinished.push_back(semaphore);
@@ -587,7 +591,7 @@ namespace hanahanu::platform::gpu
 
 		// Pipelines
 		const VkShaderModule presentFragment = createShaderModule(SPIRV_VULKAN_PRESENT_FRAG, sizeof(SPIRV_VULKAN_PRESENT_FRAG));
-		const bool pipelines = VK_NULL_HANDLE != presentFragment && createQuadPipeline(presentFragment, mPresentLayout, mPresentPass, mPresentPipeline);
+		const bool pipelines = VK_NULL_HANDLE != presentFragment && createQuadPipeline(presentFragment, mPresentLayout, mPresentPass, mPresentPipeline, mSwapchainFormat);
 		if (VK_NULL_HANDLE != presentFragment)
 			mVk.vkDestroyShaderModule(mDevice, presentFragment, nullptr);
 		if (!pipelines)
@@ -641,7 +645,7 @@ namespace hanahanu::platform::gpu
 		return module;
 	}
 
-	bool VulkanBackend::createQuadPipeline(VkShaderModule fragment, VkPipelineLayout layout, VkRenderPass pass, VkPipeline& pipeline)
+	bool VulkanBackend::createQuadPipeline(VkShaderModule fragment, VkPipelineLayout layout, VkRenderPass pass, VkPipeline& pipeline, VkFormat format)
 	{
 		const VkShaderModule vertex = createShaderModule(SPIRV_VULKAN_QUAD_VERT, sizeof(SPIRV_VULKAN_QUAD_VERT));
 		if (VK_NULL_HANDLE == vertex)
@@ -686,6 +690,11 @@ namespace hanahanu::platform::gpu
 		info.pDynamicState = &dynamic;
 		info.layout = layout;
 		info.renderPass = pass;
+		VkPipelineRenderingCreateInfo rendering { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
+		rendering.colorAttachmentCount = 1;
+		rendering.pColorAttachmentFormats = &format;
+		if (VK_NULL_HANDLE == pass)
+			info.pNext = &rendering;
 		const bool created = mVk.vkCreateGraphicsPipelines(mDevice, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline) == VK_SUCCESS;
 		mVk.vkDestroyShaderModule(mDevice, vertex, nullptr);
 		return created;
@@ -1270,13 +1279,33 @@ namespace hanahanu::platform::gpu
 		mImageIndex = int(index);
 
 		const VkClearValue clear {};
-		VkRenderPassBeginInfo passInfo { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
-		passInfo.renderPass = mPresentPass;
-		passInfo.framebuffer = mSwapchainFramebuffers[index];
-		passInfo.renderArea = { { 0, 0 }, mExtent };
-		passInfo.clearValueCount = 1;
-		passInfo.pClearValues = &clear;
-		mVk.vkCmdBeginRenderPass(commands, &passInfo, VK_SUBPASS_CONTENTS_INLINE);
+		if (VK_NULL_HANDLE == mPresentPass)
+		{
+			// Dynamic rendering: the image into the attachment layout here, into the present layout at the end (endPresentPass)
+			presentBarrier(commands, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+			VkRenderingAttachmentInfo color { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+			color.imageView = mSwapchainViews[index];
+			color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+			color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+			color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+			color.clearValue = clear;
+			VkRenderingInfo rendering { VK_STRUCTURE_TYPE_RENDERING_INFO };
+			rendering.renderArea = { { 0, 0 }, mExtent };
+			rendering.layerCount = 1;
+			rendering.colorAttachmentCount = 1;
+			rendering.pColorAttachments = &color;
+			mVk.vkCmdBeginRendering(commands, &rendering);
+		}
+		else
+		{
+			VkRenderPassBeginInfo passInfo { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
+			passInfo.renderPass = mPresentPass;
+			passInfo.framebuffer = mSwapchainFramebuffers[index];
+			passInfo.renderArea = { { 0, 0 }, mExtent };
+			passInfo.clearValueCount = 1;
+			passInfo.pClearValues = &clear;
+			mVk.vkCmdBeginRenderPass(commands, &passInfo, VK_SUBPASS_CONTENTS_INLINE);
+		}
 		mInPresentPass = true;
 
 		const Texture& source = (nullptr != mGameTexture) ? *mGameTexture : mImage;
@@ -1311,8 +1340,7 @@ namespace hanahanu::platform::gpu
 		const VkDeviceSize size = VkDeviceSize(mExtent.width) * mExtent.height * 4;
 		Slot& slot = mSlots[size_t(mSlot)];
 		const VkCommandBuffer commands = slot.mCommands;
-		mVk.vkCmdEndRenderPass(commands);
-		mInPresentPass = false;
+		endPresentPass(commands);
 		if (mReadback.mSize < size)
 		{
 			// (the buffer isn't used by this recording)
@@ -1350,6 +1378,39 @@ namespace hanahanu::platform::gpu
 		return true;
 	}
 
+	void VulkanBackend::presentBarrier(VkCommandBuffer commands, VkImageLayout from, VkImageLayout to)
+	{
+		// The acquired image: its acquire semaphore waits at the attachment output stage, the present needs no stage
+		VkImageMemoryBarrier2 info { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
+		info.oldLayout = from;
+		info.newLayout = to;
+		info.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		info.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		info.image = mSwapchainImages[size_t(mImageIndex)];
+		info.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+		info.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+		if (to == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+		{
+			info.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+			info.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+		}
+		else
+			info.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+		pipelineBarrier(commands, &info, 1);
+	}
+
+	void VulkanBackend::endPresentPass(VkCommandBuffer commands)
+	{
+		if (VK_NULL_HANDLE == mPresentPass)
+		{
+			mVk.vkCmdEndRendering(commands);
+			presentBarrier(commands, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+		}
+		else
+			mVk.vkCmdEndRenderPass(commands);		// (its final layout the present's)
+		mInPresentPass = false;
+	}
+
 	void VulkanBackend::writeEndTimestamp(VkCommandBuffer commands)
 	{
 		if (VK_NULL_HANDLE == mQueryPool)
@@ -1366,7 +1427,7 @@ namespace hanahanu::platform::gpu
 		{
 			const VkCommandBuffer commands = beginRecording();
 			if (mInPresentPass)
-				mVk.vkCmdEndRenderPass(commands);
+				endPresentPass(commands);
 			writeEndTimestamp(commands);
 			submitSlot(true);
 		}
@@ -1410,6 +1471,10 @@ namespace hanahanu::platform::gpu
 		info.ImageCount = std::max<uint32>(uint32(mSwapchainImages.size()), info.MinImageCount);
 		info.PipelineInfoMain.RenderPass = mPresentPass;
 		info.PipelineInfoMain.Subpass = 0;
+		info.UseDynamicRendering = (VK_NULL_HANDLE == mPresentPass);
+		info.PipelineInfoMain.PipelineRenderingCreateInfo = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
+		info.PipelineInfoMain.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
+		info.PipelineInfoMain.PipelineRenderingCreateInfo.pColorAttachmentFormats = &mSwapchainFormat;
 		info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
 		info.CheckVkResultFn = &imguiCheck;
 		if (!ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_1, loader, this) || !ImGui_ImplVulkan_Init(&info))
