@@ -37,10 +37,15 @@ namespace hanahanu::platform::gpu
 		return true;
 	}
 
+	bool isEnvSet(const char* name)
+	{
+		const char* const value = SDL_getenv(name);
+		return nullptr != value && value[0] != 0 && std::string_view(value) != "0";
+	}
+
 	bool wantWarp()
 	{
-		const char* const value = SDL_getenv("HANAHANU_WARP");
-		return nullptr != value && value[0] != 0 && std::string_view(value) != "0";
+		return isEnvSet("HANAHANU_WARP");
 	}
 
 	Microsoft::WRL::ComPtr<IDXGIAdapter1> pickAdapter(IDXGIFactory2* factory)

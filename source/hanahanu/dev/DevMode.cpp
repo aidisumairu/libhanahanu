@@ -640,6 +640,8 @@ namespace hanahanu::dev
 				ImGui::Text("GPU: not measured by the %s renderer", platform::gpu::getBackendName(mContext.mWindow->getBackendType()));
 			if (const double waitMs = mContext.mWindow->getCpuWaitMs(); waitMs >= 0.0)
 				ImGui::Text("CPU waiting for the GPU: %.3f ms per present", waitMs);
+			if (uint64 usage = 0, budget = 0; mContext.mWindow->getGpuMemory(usage, budget))
+				ImGui::Text("GPU memory: %.1f of %.1f MB (the budget)", usage / 1048576.0, budget / 1048576.0);
 			ImGui::Text("Display: %.3f Hz, V-Sync %s", mContext.mWindow->getDisplayRefreshRate(), mContext.mWindow->getVSync() ? "on" : "off");
 		}
 		if (nullptr != mContext.mAudio && mContext.mAudio->isOpen())

@@ -42,6 +42,8 @@ namespace hanahanu::platform::gpu
 	// The debug layer: on in Debug builds (docs/GRAPHICS_BACKENDS.md 2.5), and in any build with HANAHANU_D3D_DEBUG set
 	bool wantDebugLayer();
 
+	// The environment variable set and not "0"
+	bool isEnvSet(const char* name);
 	// WARP asked for: HANAHANU_WARP set in the environment (not "0")
 	bool wantWarp();
 	// The DXGI factory (1.2 at least: the d3d11 floor) and its version ("DXGI 1.6" …); the adapter: WARP when asked for

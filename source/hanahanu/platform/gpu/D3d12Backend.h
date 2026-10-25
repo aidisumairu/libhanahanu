@@ -57,6 +57,7 @@ namespace hanahanu::platform::gpu
 		void uploadOverlay(const Framebuffer* overlay) override;
 		double getGpuMs() const override				{ return mGpuMs; }
 		double getCpuWaitMs() const override			{ return mCpuWaitMs; }
+		bool getGpuMemory(uint64& usage, uint64& budget) const override;
 
 		bool startImGui() override;
 		void stopImGui() override;
@@ -128,6 +129,7 @@ namespace hanahanu::platform::gpu
 		D3D12_CPU_DESCRIPTOR_HANDLE cpuDescriptor(uint32 index) const;
 		D3D12_GPU_DESCRIPTOR_HANDLE gpuDescriptor(uint32 index) const;
 		void createView(ID3D12Resource* resource, D3D12_CPU_DESCRIPTOR_HANDLE where, bool alpha);	// B8G8R8A8 without alpha: forced to one
+		void logDeviceRemoved();				// the reason and, with DRED on, its breadcrumbs and page fault (once)
 
 	private:
 		SDL_Window* mWindow = nullptr;
@@ -149,6 +151,7 @@ namespace hanahanu::platform::gpu
 		int mFrame = 0;
 		uint64 mPresented = 0;
 		bool mRecording = false;
+		bool mDeviceRemoved = false;			// (logged)
 
 		static constexpr UINT BUFFER_COUNT = 2;
 		Microsoft::WRL::ComPtr<IDXGISwapChain3> mSwapChain;

@@ -102,6 +102,7 @@ namespace hanahanu::platform
 		void uploadOverlay(const Framebuffer* overlay)	{ if (nullptr != mBackend) mBackend->uploadOverlay(overlay); }
 		double getGpuMs() const					{ return (nullptr != mBackend) ? mBackend->getGpuMs() : -1.0; }
 		double getCpuWaitMs() const				{ return (nullptr != mBackend) ? mBackend->getCpuWaitMs() : -1.0; }
+		bool getGpuMemory(uint64& usage, uint64& budget) const	{ return nullptr != mBackend && mBackend->getGpuMemory(usage, budget); }
 
 		// Dear ImGui's platform and renderer backends (the ImGui context made by the caller); kept across setBackend
 		bool startImGui();

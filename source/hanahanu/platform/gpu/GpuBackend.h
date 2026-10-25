@@ -135,6 +135,9 @@ namespace hanahanu::platform::gpu
 		// The CPU's waits for the GPU (fences) in the last present, in milliseconds; -1: not measured (the waits are the
 		// driver's own)
 		virtual double getCpuWaitMs() const								{ return -1.0; }
+		// The device-local memory in use and the budget the OS gives this process, in bytes (docs/GRAPHICS_BACKENDS.md
+		// 5.4, 6.4: D3D12MA's budget, VMA's with VK_EXT_memory_budget); false: not known
+		virtual bool getGpuMemory(uint64& usage, uint64& budget) const	{ (void)usage; (void)budget; return false; }
 
 		// Debug markers (docs/GRAPHICS_BACKENDS.md 2.5) around the work recorded until the matching endMarker, for RenderDoc,
 		// PIX and the drivers' tools: GL debug groups (4.3 / KHR_debug), D3D11 annotations, D3D12 command-list events, Vulkan

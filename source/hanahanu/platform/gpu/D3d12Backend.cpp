@@ -70,14 +70,31 @@ namespace hanahanu::platform::gpu
 			return fail("the window has no HWND", E_FAIL);
 
 		// The debug layer in Debug builds (docs/GRAPHICS_BACKENDS.md 2.5), when Windows' Graphics Tools are installed
+		// GPU-based validation with it when HANAHANU_D3D12_GBV is set (slow: GRAPHICS_BACKENDS.md 2.5 has it as a separate
+		// run); DRED's breadcrumbs and page faults with it too (5.4: logged if the device is removed; no Graphics Tools needed)
 		HRESULT result = S_OK;
+		mDeviceRemoved = false;
 		if (wantDebugLayer())
 		{
 			ComPtr<ID3D12Debug> debug;
 			if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug))))
+			{
 				debug->EnableDebugLayer();
+				ComPtr<ID3D12Debug1> debug1;
+				if (isEnvSet("HANAHANU_D3D12_GBV") && SUCCEEDED(debug.As(&debug1)))
+				{
+					debug1->SetEnableGPUBasedValidation(TRUE);
+					HANAHANU_LOG_INFO("d3d12 backend: GPU-based validation on (HANAHANU_D3D12_GBV)");
+				}
+			}
 			else
 				HANAHANU_LOG_WARNING("d3d12 backend: no debug layer (Windows' Graphics Tools aren't installed)");
+			ComPtr<ID3D12DeviceRemovedExtendedDataSettings> dred;
+			if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&dred))))
+			{
+				dred->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+				dred->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+			}
 		}
 
 		// The factory and the adapter (the high-performance one where DXGI 1.6 can say); the device at the floor, feature
@@ -770,7 +787,7 @@ namespace hanahanu::platform::gpu
 		const bool tearing = !mVSync && (mSwapFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0;
 		const HRESULT result = mSwapChain->Present(mVSync ? 1 : 0, tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
 		if (result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET)
-			HANAHANU_LOG_WARNING("d3d12 backend: the device was lost (0x{:08x})", uint32(mDevice->GetDeviceRemovedReason()));
+			logDeviceRemoved();
 		mQueue->Signal(mFence.Get(), ++mFenceValue);
 		frame.mFenceValue = mFenceValue;
 		mFrame = (mFrame + 1) % FRAME_COUNT;
@@ -785,6 +802,58 @@ namespace hanahanu::platform::gpu
 		}
 		mCpuWaitMs = mWaitMs;
 		mWaitMs = 0.0;
+	}
+
+	void D3d12Backend::logDeviceRemoved()
+	{
+		if (mDeviceRemoved)
+			return;
+		mDeviceRemoved = true;
+		HANAHANU_LOG_WARNING("d3d12 backend: the device was lost (0x{:08x})", uint32(mDevice->GetDeviceRemovedReason()));
+		ComPtr<ID3D12DeviceRemovedExtendedData> dred;
+		if (FAILED(mDevice.As(&dred)))
+			return;
+		const auto name = [](const char* narrow, const wchar_t* wide)
+		{
+			if (nullptr != narrow)
+				return std::string(narrow);
+			std::string ascii;		// (our names are ASCII: setDebugName)
+			for (; nullptr != wide && *wide != 0; ++wide)
+				ascii += char(*wide);
+			return ascii.empty() ? std::string("unnamed") : ascii;
+		};
+		// The command lists the GPU hadn't finished: how far each got and the operation it stopped at
+		D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT breadcrumbs = {};
+		if (SUCCEEDED(dred->GetAutoBreadcrumbsOutput(&breadcrumbs)))
+			for (const D3D12_AUTO_BREADCRUMB_NODE* node = breadcrumbs.pHeadAutoBreadcrumbNode; nullptr != node; node = node->pNext)
+			{
+				const uint32 done = (nullptr != node->pLastBreadcrumbValue) ? *node->pLastBreadcrumbValue : 0;
+				if (done >= node->BreadcrumbCount)
+					continue;
+				HANAHANU_LOG_WARNING("d3d12 backend: DRED: \"{}\" on \"{}\" stopped at operation {} of {} (D3D12_AUTO_BREADCRUMB_OP {})",
+					name(node->pCommandListDebugNameA, node->pCommandListDebugNameW), name(node->pCommandQueueDebugNameA,
+					node->pCommandQueueDebugNameW), done, node->BreadcrumbCount, int(node->pCommandHistory[done]));
+			}
+		D3D12_DRED_PAGE_FAULT_OUTPUT fault = {};
+		if (SUCCEEDED(dred->GetPageFaultAllocationOutput(&fault)) && fault.PageFaultVA != 0)
+		{
+			HANAHANU_LOG_WARNING("d3d12 backend: DRED: page fault at 0x{:x}", uint64(fault.PageFaultVA));
+			for (const D3D12_DRED_ALLOCATION_NODE* node = fault.pHeadExistingAllocationNode; nullptr != node; node = node->pNext)
+				HANAHANU_LOG_WARNING("d3d12 backend: DRED:   there: \"{}\"", name(node->ObjectNameA, node->ObjectNameW));
+			for (const D3D12_DRED_ALLOCATION_NODE* node = fault.pHeadRecentFreedAllocationNode; nullptr != node; node = node->pNext)
+				HANAHANU_LOG_WARNING("d3d12 backend: DRED:   freed recently: \"{}\"", name(node->ObjectNameA, node->ObjectNameW));
+		}
+	}
+
+	bool D3d12Backend::getGpuMemory(uint64& usage, uint64& budget) const
+	{
+		if (nullptr == mAllocator)
+			return false;
+		D3D12MA::Budget local = {};
+		mAllocator->GetBudget(&local, nullptr);
+		usage = local.UsageBytes;
+		budget = local.BudgetBytes;
+		return true;
 	}
 
 	bool D3d12Backend::readOutput(Framebuffer& image)

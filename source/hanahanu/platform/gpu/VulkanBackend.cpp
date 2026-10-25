@@ -233,10 +233,12 @@ namespace hanahanu::platform::gpu
 			: synchronization2Extension && synchronization2.synchronization2 == VK_TRUE;
 		caps.mTier = (caps.mDynamicRendering && caps.mTimelineSync && caps.mEnhancedBarriers) ? Tier::Modern
 			: caps.mDynamicRendering ? Tier::Mid : Tier::Floor;
-		caps.mApi = std::format("Vulkan {}.{} used (instance 1.3, device {}.{}.{}); available: descriptor indexing {}; debug utils {}",
+		// The memory budget (docs/GRAPHICS_BACKENDS.md 6.4; VMA reads it through 1.1's vkGetPhysicalDeviceMemoryProperties2)
+		mMemoryBudget = hasExtension(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+		caps.mApi = std::format("Vulkan {}.{} used (instance 1.3, device {}.{}.{}); available: descriptor indexing {}; debug utils {}; memory budget {}",
 			VK_API_VERSION_MAJOR(version), VK_API_VERSION_MINOR(version), VK_API_VERSION_MAJOR(chosen.apiVersion),
 			VK_API_VERSION_MINOR(chosen.apiVersion), VK_API_VERSION_PATCH(chosen.apiVersion), features12.descriptorIndexing ? "yes" : "no",
-			mDebugUtils ? "yes" : "no");
+			mDebugUtils ? "yes" : "no", mMemoryBudget ? "yes" : "no");
 		BackendCaps floor;						// Vulkan 1.1: render passes, fences
 		floor.mPersistentMapping = true;
 		floor.mShaderModel = 0x13;
@@ -248,6 +250,8 @@ namespace hanahanu::platform::gpu
 		VkPhysicalDeviceDynamicRenderingFeaturesKHR enableDynamicRendering { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR };
 		VkPhysicalDeviceSynchronization2FeaturesKHR enableSynchronization2 { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR };
 		std::vector<const char*> deviceExtensions = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+		if (mMemoryBudget)
+			deviceExtensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 		void* enabled = nullptr;
 		void** enabledTail = &enabled;
 		const auto enable = [&enabledTail](auto& next) { *enabledTail = &next; enabledTail = &next.pNext; };
@@ -299,7 +303,8 @@ namespace hanahanu::platform::gpu
 		allocatorFunctions.vkGetInstanceProcAddr = mVk.vkGetInstanceProcAddr;
 		allocatorFunctions.vkGetDeviceProcAddr = mVk.vkGetDeviceProcAddr;
 		VmaAllocatorCreateInfo allocatorInfo {};
-		allocatorInfo.flags = VMA_ALLOCATOR_CREATE_EXTERNALLY_SYNCHRONIZED_BIT;		// (one thread draws)
+		allocatorInfo.flags = VMA_ALLOCATOR_CREATE_EXTERNALLY_SYNCHRONIZED_BIT		// (one thread draws)
+			| (mMemoryBudget ? VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT : 0);
 		allocatorInfo.physicalDevice = mPhysicalDevice;
 		allocatorInfo.device = mDevice;
 		allocatorInfo.instance = mInstance;
@@ -1486,6 +1491,24 @@ namespace hanahanu::platform::gpu
 		ImGui_ImplVulkan_RemoveTexture(reinterpret_cast<VkDescriptorSet>(id));
 		destroyTexture(found->second);
 		mDevTextures.erase(found);
+	}
+
+	bool VulkanBackend::getGpuMemory(uint64& usage, uint64& budget) const
+	{
+		if (nullptr == mAllocator)
+			return false;
+		const VkPhysicalDeviceMemoryProperties* properties = nullptr;
+		vmaGetMemoryProperties(mAllocator, &properties);
+		VmaBudget budgets[VK_MAX_MEMORY_HEAPS] = {};
+		vmaGetHeapBudgets(mAllocator, budgets);
+		usage = budget = 0;
+		for (uint32 heap = 0; heap < properties->memoryHeapCount; ++heap)		// (the device-local heaps)
+			if ((properties->memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0)
+			{
+				usage += budgets[heap].usage;
+				budget += budgets[heap].budget;
+			}
+		return true;
 	}
 
 }

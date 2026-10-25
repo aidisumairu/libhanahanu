@@ -54,6 +54,7 @@ namespace hanahanu::platform::gpu
 
 		void uploadOverlay(const Framebuffer* overlay) override;
 		double getGpuMs() const override				{ return mGpuMs; }
+		bool getGpuMemory(uint64& usage, uint64& budget) const override;
 		void beginMarker(const char* name) override;	// (begins the pass's recording, as beginRecording)
 		void endMarker() override;
 
@@ -182,6 +183,7 @@ namespace hanahanu::platform::gpu
 		VkSemaphore mTimeline = VK_NULL_HANDLE;		// BackendCaps::mTimelineSync's
 		uint64 mTimelineNext = 0;					// the last value signalled
 		bool mDebugUtils = false;					// the instance has VK_EXT_debug_utils (the markers)
+		bool mMemoryBudget = false;					// VK_EXT_memory_budget enabled (VMA's budget the OS's, else its estimate)
 		int mSlot = 0;
 		bool mRecording = false;
 		bool mUploadRecording = false;
