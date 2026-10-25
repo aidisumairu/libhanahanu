@@ -31,7 +31,9 @@ add_library(hanahanu_platform STATIC
 	gpu/VulkanFunctions.h
 	gpu/shaders/present_rules.glsl
 	gpu/shaders/vulkan_present.frag
-	gpu/shaders/vulkan_quad.vert)
+	gpu/shaders/vulkan_quad.vert
+	gpu/shaders/opengl_present.frag
+	gpu/shaders/opengl_quad.vert)
 add_library(hanahanu::platform ALIAS hanahanu_platform)
 if (WIN32)
 	# The Direct3D backends: the system's d3d11 / d3d12 / dxgi; their presentation shader compiled at build time
@@ -47,6 +49,7 @@ if (WIN32)
 	hanahanu_add_hlsl(TARGET hanahanu_platform NAME d3d_present
 		SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/gpu/shaders/d3d_present.hlsl"
 		DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/gpu/shaders/present_rules.hlsl"
+		PS_6_6_DEFINE BINDLESS
 		OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/hanahanu/platform/gpu")
 endif()
 hanahanu_target_options(hanahanu_platform)
@@ -73,6 +76,12 @@ hanahanu_add_spirv(TARGET hanahanu_shaders
 	OUTPUT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/gpu/shaders/spirv"
 	SHADERS vulkan_quad.vert vulkan_present.frag
 	DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/gpu/shaders/present_rules.glsl")
+# The opengl backend's for its SPIR-V path, the same way
+hanahanu_add_spirv(TARGET hanahanu_gl_shaders OPENGL
+	SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/gpu/shaders"
+	OUTPUT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/gpu/shaders/spirv"
+	SHADERS opengl_quad.vert opengl_present.frag
+	DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/gpu/shaders/present_rules.glsl")
 if (TARGET hanahanu_shaders)
-	add_dependencies(hanahanu_platform hanahanu_shaders)
+	add_dependencies(hanahanu_platform hanahanu_shaders hanahanu_gl_shaders)
 endif()

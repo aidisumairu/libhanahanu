@@ -1,7 +1,8 @@
 // The Direct3D backends' presentation (D3d11Backend, D3d12Backend): the game's image scaled into the viewport by the
 // shared rules (present_rules.hlsl), compiled at build time (cmake/HanahanuHlsl.cmake: DXBC for d3d11, DXIL for d3d12).
 // Bindings: the constants at b0 (D3dCommon.h's D3dPresentConstants; root constants on d3d12), the game's image at t0,
-// the overlay at t1, a nearest sampler at s0 and a linear one at s1 (the constants pick one).
+// the overlay at t1, a nearest sampler at s0 and a linear one at s1 (the constants pick one). With BINDLESS (d3d12's
+// Shader Model 6.6 variant) the two textures come from the heap by the constants' indices, no table.
 
 struct Varyings
 {
@@ -26,9 +27,18 @@ cbuffer PresentConstants : register(b0)
 	int uOverlayOn;
 	int uShader;
 	int uLinear;
+	uint uImageIndex;
+	uint uOverlayIndex;
 };
+#if defined(BINDLESS)
+Texture2D getImage()			{ Texture2D image = ResourceDescriptorHeap[uImageIndex]; return image; }
+Texture2D getOverlay()			{ Texture2D overlay = ResourceDescriptorHeap[uOverlayIndex]; return overlay; }
+#define uImage getImage()
+#define uOverlay getOverlay()
+#else
 Texture2D uImage : register(t0);
 Texture2D uOverlay : register(t1);
+#endif
 SamplerState uNearest : register(s0);
 SamplerState uLinearSampler : register(s1);
 

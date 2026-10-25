@@ -27,6 +27,7 @@ namespace
 {
 	#include "hanahanu/platform/gpu/d3d_present_vs_dxil.h"
 	#include "hanahanu/platform/gpu/d3d_present_ps_dxil.h"
+	#include "hanahanu/platform/gpu/d3d_present_ps_dxil66.h"		// (Shader Model 6.6, BINDLESS)
 }
 
 
@@ -236,7 +237,8 @@ namespace hanahanu::platform::gpu
 		createView(nullptr, none, false);
 
 		// The presentation: root constants (b0), the two textures (t0, t1), static nearest and linear samplers (s0, s1); its
-		// one pipeline made here, from the shaders compiled at build time (none is made while drawing)
+		// one pipeline made here, from the shaders compiled at build time (none is made while drawing). Bindless where the
+		// caps have it (docs/GRAPHICS_BACKENDS.md 5.4): no table, the textures by their heap indices in the constants
 		const auto started = std::chrono::steady_clock::now();
 		D3D12_DESCRIPTOR_RANGE range = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 0 };
 		D3D12_ROOT_PARAMETER parameters[2] = {};
@@ -256,14 +258,16 @@ namespace hanahanu::platform::gpu
 			samplers[i].ShaderRegister = i;
 			samplers[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 		}
-		const D3D12_ROOT_SIGNATURE_DESC signature = { 2, parameters, 2, samplers, D3D12_ROOT_SIGNATURE_FLAG_NONE };
+		const D3D12_ROOT_SIGNATURE_DESC signature = { mCaps.mBindless ? 1u : 2u, parameters, 2, samplers,
+			mCaps.mBindless ? D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED : D3D12_ROOT_SIGNATURE_FLAG_NONE };
 		if (FAILED(result = createRootSignature(mDevice.Get(), signature, mCaps.mRootSignature11, mRootSignature)))
 			return fail("can't create the root signature", result);
 
 		D3D12_GRAPHICS_PIPELINE_STATE_DESC pipeline = {};
 		pipeline.pRootSignature = mRootSignature.Get();
 		pipeline.VS = { D3D_PRESENT_VS_DXIL, sizeof(D3D_PRESENT_VS_DXIL) };		// (DXIL, Shader Model 6.0: the floor)
-		pipeline.PS = { D3D_PRESENT_PS_DXIL, sizeof(D3D_PRESENT_PS_DXIL) };
+		pipeline.PS = mCaps.mBindless ? D3D12_SHADER_BYTECODE{ D3D_PRESENT_PS_DXIL66, sizeof(D3D_PRESENT_PS_DXIL66) }
+			: D3D12_SHADER_BYTECODE{ D3D_PRESENT_PS_DXIL, sizeof(D3D_PRESENT_PS_DXIL) };
 		pipeline.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
 		pipeline.SampleMask = UINT_MAX;
 		pipeline.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
@@ -755,12 +759,15 @@ namespace hanahanu::platform::gpu
 		constants.mOverlayOn = mOverlayOn ? 1 : 0;
 		constants.mShader = int32(presentation.mShader);
 		constants.mLinear = (presentation.mFilter == FilterMode::Nearest) ? 0 : 1;
+		constants.mImageIndex = pair;
+		constants.mOverlayIndex = pair + 1;
 		ID3D12DescriptorHeap* const heaps[] = { mShaderHeap.Get() };
 		mList->SetDescriptorHeaps(1, heaps);
 		mList->SetGraphicsRootSignature(mRootSignature.Get());
 		mList->SetPipelineState(mPipeline.Get());
 		mList->SetGraphicsRoot32BitConstants(0, sizeof(constants) / 4, &constants, 0);
-		mList->SetGraphicsRootDescriptorTable(1, gpuDescriptor(pair));
+		if (!mCaps.mBindless)
+			mList->SetGraphicsRootDescriptorTable(1, gpuDescriptor(pair));
 		mList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 		mList->RSSetViewports(1, &game);
 		mList->DrawInstanced(4, 1, 0, 0);
@@ -792,6 +799,8 @@ namespace hanahanu::platform::gpu
 		frame.mFenceValue = mFenceValue;
 		mFrame = (mFrame + 1) % FRAME_COUNT;
 		++mPresented;
+		mAllocator->SetCurrentFrameIndex(UINT(mPresented));		// (D3D12MA's budget fetched again)
+		checkBudget();
 		finishFrame(mFrames[size_t(mFrame)]);		// (the frame two before: its allocator and upload buffer free again)
 		// Until the swap chain can take the next frame (the frame-latency waitable object): part of the CPU's wait
 		if (nullptr != mFrameLatency)

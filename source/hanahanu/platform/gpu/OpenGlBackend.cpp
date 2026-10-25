@@ -14,6 +14,7 @@
 #include <imgui_impl_sdl3.h>
 
 #include <bit>
+#include <cstdint>
 #include <cstring>
 #include <format>
 #include <string_view>
@@ -25,6 +26,9 @@ namespace hanahanu::platform::gpu
 
 	namespace
 	{
+		#include "hanahanu/platform/gpu/shaders/spirv/opengl_quad.vert.h"
+		#include "hanahanu/platform/gpu/shaders/spirv/opengl_present.frag.h"
+
 		// A quad over the viewport from the vertex number (no vertex buffer); texture row 0 at the top
 		const char* const VERTEX_SHADER = R"(
 out vec2 vUv;
@@ -59,12 +63,9 @@ void main()
 }
 )";
 
-		GLuint compileShader(GlFunctions& gl, GLenum type, const std::string& source, std::string* outError)
+		// The shader if it compiled, else 0 with its log
+		GLuint checkShader(GlFunctions& gl, GLuint shader, std::string* outError)
 		{
-			const GLuint shader = gl.CreateShader(type);
-			const GLchar* text = source.c_str();
-			gl.ShaderSource(shader, 1, &text, nullptr);
-			gl.CompileShader(shader);
 			GLint status = 0;
 			gl.GetShaderiv(shader, GL_COMPILE_STATUS, &status);
 			if (status == 0)
@@ -78,6 +79,25 @@ void main()
 				return 0;
 			}
 			return shader;
+		}
+
+		GLuint compileShader(GlFunctions& gl, GLenum type, const std::string& source, std::string* outError)
+		{
+			const GLuint shader = gl.CreateShader(type);
+			const GLchar* text = source.c_str();
+			gl.ShaderSource(shader, 1, &text, nullptr);
+			gl.CompileShader(shader);
+			return checkShader(gl, shader, outError);
+		}
+
+		// From SPIR-V (glslangValidator -G: OpenGL's), its main specialized
+		template <size_t SIZE>
+		GLuint loadSpirv(GlFunctions& gl, GLenum type, const uint32_t (&code)[SIZE], std::string* outError)
+		{
+			const GLuint shader = gl.CreateShader(type);
+			gl.ShaderBinary(1, &shader, GL_SHADER_BINARY_FORMAT_SPIR_V, code, GLsizei(sizeof(code)));
+			gl.SpecializeShader(shader, "main", 0, nullptr, nullptr);
+			return checkShader(gl, shader, outError);
 		}
 	}
 
@@ -143,7 +163,7 @@ void main()
 		mContext = context;
 		SDL_GL_MakeCurrent(window, context);
 		std::string error;
-		if (!mGl.load(&error) || !buildProgram(&error))
+		if (!mGl.load(&error))
 		{
 			HANAHANU_LOG_WARNING("{} backend: {}", getBackendName(mType), error);
 			destroy();
@@ -168,7 +188,7 @@ void main()
 			mGl.GetIntegerv(GL_CONTEXT_FLAGS, &flags);
 			mGl.GetIntegerv(GL_NUM_EXTENSIONS, &extensionCount);
 		}
-		bool khrDebug = false, bufferStorage = false, textureStorage = false;
+		bool khrDebug = false, bufferStorage = false, textureStorage = false, dsa = false, spirv = false;
 		for (GLint i = 0; i < extensionCount && nullptr != mGl.GetStringi; ++i)
 		{
 			const GLubyte* name = mGl.GetStringi(GL_EXTENSIONS, GLuint(i));
@@ -176,6 +196,8 @@ void main()
 			khrDebug = khrDebug || extension == "GL_KHR_debug";
 			bufferStorage = bufferStorage || extension == "GL_ARB_buffer_storage";
 			textureStorage = textureStorage || extension == "GL_ARB_texture_storage";
+			dsa = dsa || extension == "GL_ARB_direct_state_access";
+			spirv = spirv || extension == "GL_ARB_gl_spirv";
 		}
 		const auto atLeast = [&](GLint wantMajor, GLint wantMinor) { return !mEs && (major > wantMajor || (major == wantMajor && minor >= wantMinor)); };
 		khrDebug = khrDebug || atLeast(4, 3);
@@ -185,6 +207,11 @@ void main()
 			&& nullptr != mGl.FenceSync && nullptr != mGl.ClientWaitSync && nullptr != mGl.DeleteSync && nullptr != mGl.DrawElementsBaseVertex;
 		mTextureStorage = (textureStorage || atLeast(4, 2) || mEs) && nullptr != mGl.TexStorage2D;
 		mDebugGroups = khrDebug && nullptr != mGl.PushDebugGroup && nullptr != mGl.PopDebugGroup;
+		// The target's ways (docs/GRAPHICS_BACKENDS.md 3.2, 3.3): DSA (4.5) for the backend's textures (immutable storage),
+		// SPIR-V (4.6) for its program; neither at the forced floor (bind-to-edit, GLSL 3.30)
+		mDsa = (dsa || atLeast(4, 5)) && !isFloorForced() && nullptr != mGl.CreateTextures && nullptr != mGl.TextureParameteri
+			&& nullptr != mGl.TextureStorage2D && nullptr != mGl.TextureSubImage2D && nullptr != mGl.BindTextureUnit;
+		mSpirv = (spirv || atLeast(4, 6)) && !isFloorForced() && nullptr != mGl.ShaderBinary && nullptr != mGl.SpecializeShader;
 		// The debug output where the context is a debug one: its messages logged as they come
 		const bool debugOutput = khrDebug && (flags & GL_CONTEXT_FLAG_DEBUG_BIT) != 0 && nullptr != mGl.DebugMessageCallback;
 		if (debugOutput)
@@ -196,12 +223,19 @@ void main()
 		BackendCaps caps;
 		caps.mPersistentMapping = bufferStorage;
 		caps.mTimelineSync = bufferStorage;			// (sync objects: what the persistent rings wait on)
-		caps.mShaderModel = mEs ? 0x30 : 0x33;		// GLSL 3.30 / ES 3.00: the floor's shaders on every context
-		// shortcut: DSA (4.5), SPIR-V (4.6) and GPU-driven draws aren't written (bind-to-edit, GLSL); the tier is Mid with
-		// persistent mapping and immutable textures
-		caps.mTier = (caps.mPersistentMapping && mTextureStorage) ? Tier::Mid : Tier::Floor;
-		caps.mApi = std::format("OpenGL{} {}.{} {}context; KHR_debug {}; texture storage {}", mEs ? " ES" : "", major, minor, mEs ? "" : "core ",
-			debugOutput ? "on (debug context)" : khrDebug ? "available" : "no", mTextureStorage ? "yes" : "no");
+		if (!buildProgram(&error))
+		{
+			HANAHANU_LOG_WARNING("{} backend: {}", getBackendName(mType), error);
+			destroy();
+			return false;
+		}
+		caps.mShaderModel = mSpirv ? 0x10 : mEs ? 0x30 : 0x33;		// SPIR-V 1.0 (OpenGL's) / GLSL 3.30 / ES 3.00
+		// The tier: Mid with persistent mapping and immutable textures, Modern with DSA and SPIR-V too (GPU-driven draws
+		// aren't written: the engines' renderers don't need them)
+		caps.mTier = (caps.mPersistentMapping && mTextureStorage) ? ((mDsa && mSpirv) ? Tier::Modern : Tier::Mid) : Tier::Floor;
+		caps.mApi = std::format("OpenGL{} {}.{} {}context; KHR_debug {}; texture storage {}; DSA {}; SPIR-V {}", mEs ? " ES" : "", major, minor,
+			mEs ? "" : "core ", debugOutput ? "on (debug context)" : khrDebug ? "available" : "no", mTextureStorage ? "yes" : "no",
+			mDsa ? "yes" : "no", mSpirv ? "yes" : "no");
 		BackendCaps floor;
 		floor.mShaderModel = caps.mShaderModel;
 		setCaps(std::move(caps), std::move(floor));
@@ -214,15 +248,32 @@ void main()
 
 	bool OpenGlBackend::buildProgram(std::string* outError)
 	{
-		const std::string header = mEs ? "#version 300 es\nprecision highp float;\n" : "#version 330 core\n";
-		const GLuint vertex = compileShader(mGl, GL_VERTEX_SHADER, header + VERTEX_SHADER, outError);
-		if (0 == vertex)
-			return false;
-		const GLuint fragment = compileShader(mGl, GL_FRAGMENT_SHADER, header + FRAGMENT_DECLARATIONS + PRESENT_RULES_GLSL + FRAGMENT_MAIN, outError);
-		if (0 == fragment)
+		GLuint vertex = 0;
+		GLuint fragment = 0;
+		if (mSpirv)
 		{
-			mGl.DeleteShader(vertex);
-			return false;
+			vertex = loadSpirv(mGl, GL_VERTEX_SHADER, SPIRV_OPENGL_QUAD_VERT, outError);
+			fragment = (0 != vertex) ? loadSpirv(mGl, GL_FRAGMENT_SHADER, SPIRV_OPENGL_PRESENT_FRAG, outError) : 0;
+			if (0 == fragment)
+			{
+				if (0 != vertex)
+					mGl.DeleteShader(vertex);
+				HANAHANU_LOG_WARNING("{} backend: the SPIR-V shaders failed, GLSL instead: {}", getBackendName(mType), *outError);
+				mSpirv = false;
+			}
+		}
+		if (!mSpirv)
+		{
+			const std::string header = mEs ? "#version 300 es\nprecision highp float;\n" : "#version 330 core\n";
+			vertex = compileShader(mGl, GL_VERTEX_SHADER, header + VERTEX_SHADER, outError);
+			if (0 == vertex)
+				return false;
+			fragment = compileShader(mGl, GL_FRAGMENT_SHADER, header + FRAGMENT_DECLARATIONS + PRESENT_RULES_GLSL + FRAGMENT_MAIN, outError);
+			if (0 == fragment)
+			{
+				mGl.DeleteShader(vertex);
+				return false;
+			}
 		}
 		mProgram = mGl.CreateProgram();
 		mGl.AttachShader(mProgram, vertex);
@@ -242,6 +293,15 @@ void main()
 			return false;
 		}
 		mGl.UseProgram(mProgram);
+		if (mSpirv)
+		{
+			// The locations and units opengl_present.frag gives them
+			mSizeLocation = 0;
+			mPixelArtLocation = 1;
+			mOverlayOnLocation = 2;
+			mShaderLocation = 3;
+			return true;
+		}
 		mGl.Uniform1i(mGl.GetUniformLocation(mProgram, "uImage"), 0);
 		mGl.Uniform1i(mGl.GetUniformLocation(mProgram, "uOverlay"), 1);
 		mOverlayOnLocation = mGl.GetUniformLocation(mProgram, "uOverlayOn");
@@ -312,22 +372,72 @@ void main()
 
 	GLuint OpenGlBackend::makeTexture(int width, int height, GLenum filter, bool alpha)
 	{
+		// DSA: made with its immutable storage, no binding; else bound to edit (the floor's way)
 		GLuint texture = 0;
-		mGl.GenTextures(1, &texture);
-		mGl.BindTexture(GL_TEXTURE_2D, texture);
-		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, static_cast<GLint>(filter));
-		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, static_cast<GLint>(filter));
-		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		if (mDsa)
+			mGl.CreateTextures(GL_TEXTURE_2D, 1, &texture);
+		else
+		{
+			mGl.GenTextures(1, &texture);
+			mGl.BindTexture(GL_TEXTURE_2D, texture);
+		}
+		const auto parameter = [&](GLenum name, GLenum value)
+		{
+			if (mDsa)
+				mGl.TextureParameteri(texture, name, static_cast<GLint>(value));
+			else
+				mGl.TexParameteri(GL_TEXTURE_2D, name, static_cast<GLint>(value));
+		};
+		parameter(GL_TEXTURE_MIN_FILTER, filter);
+		parameter(GL_TEXTURE_MAG_FILTER, filter);
+		parameter(GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		parameter(GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 		// 0x00RRGGBB: bytes B, G, R, 0 on little-endian machines, 0, R, G, B on big-endian ones
 		const bool little = (std::endian::native == std::endian::little);
-		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, static_cast<GLint>(little ? GL_BLUE : GL_GREEN));
-		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_G, static_cast<GLint>(little ? GL_GREEN : GL_BLUE));
-		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, static_cast<GLint>(little ? GL_RED : GL_ALPHA));
+		parameter(GL_TEXTURE_SWIZZLE_R, little ? GL_BLUE : GL_GREEN);
+		parameter(GL_TEXTURE_SWIZZLE_G, little ? GL_GREEN : GL_BLUE);
+		parameter(GL_TEXTURE_SWIZZLE_B, little ? GL_RED : GL_ALPHA);
 		// (alpha: 0xAARRGGBB, the top byte the alpha)
-		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, static_cast<GLint>(!alpha ? GL_ONE : little ? GL_ALPHA : GL_RED));
-		mGl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+		parameter(GL_TEXTURE_SWIZZLE_A, !alpha ? GL_ONE : little ? GL_ALPHA : GL_RED);
+		if (mDsa)
+			mGl.TextureStorage2D(texture, 1, GL_RGBA8, width, height);
+		else
+			mGl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 		return texture;
+	}
+
+	void OpenGlBackend::writeTexture(GLuint texture, const Framebuffer& image)
+	{
+		mGl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		if (mDsa)
+			mGl.TextureSubImage2D(texture, 0, 0, 0, image.getWidth(), image.getHeight(), GL_RGBA, GL_UNSIGNED_BYTE, image.getPixels());
+		else
+		{
+			mGl.BindTexture(GL_TEXTURE_2D, texture);
+			mGl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, image.getWidth(), image.getHeight(), GL_RGBA, GL_UNSIGNED_BYTE, image.getPixels());
+		}
+	}
+
+	void OpenGlBackend::bindTexture(GLuint unit, GLuint texture, GLint filter)
+	{
+		if (mDsa)
+		{
+			mGl.BindTextureUnit(unit, texture);
+			if (0 != texture)
+			{
+				mGl.TextureParameteri(texture, GL_TEXTURE_MIN_FILTER, filter);
+				mGl.TextureParameteri(texture, GL_TEXTURE_MAG_FILTER, filter);
+			}
+			return;
+		}
+		mGl.ActiveTexture(GL_TEXTURE0 + unit);
+		mGl.BindTexture(GL_TEXTURE_2D, texture);
+		if (0 != texture)
+		{
+			mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+			mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+		}
+		mGl.ActiveTexture(GL_TEXTURE0);
 	}
 
 	void OpenGlBackend::upload(const Framebuffer& image)
@@ -343,9 +453,7 @@ void main()
 			mTextureWidth = image.getWidth();
 			mTextureHeight = image.getHeight();
 		}
-		mGl.BindTexture(GL_TEXTURE_2D, mTexture);
-		mGl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
-		mGl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, image.getWidth(), image.getHeight(), GL_RGBA, GL_UNSIGNED_BYTE, image.getPixels());
+		writeTexture(mTexture, image);
 	}
 
 	void OpenGlBackend::drawGame(const Presentation& presentation)
@@ -376,20 +484,9 @@ void main()
 		mGl.BindVertexArray(mVertexArray);
 		const bool overlay = mOverlayOn;		// (sampled by uv: also over a larger image)
 		mGl.Uniform1i(mOverlayOnLocation, overlay ? 1 : 0);
-		mGl.ActiveTexture(GL_TEXTURE0 + 1);
-		mGl.BindTexture(GL_TEXTURE_2D, overlay ? mOverlay : 0);
-		mGl.ActiveTexture(GL_TEXTURE0);
-		mGl.BindTexture(GL_TEXTURE_2D, source);
 		const GLint filter = static_cast<GLint>((presentation.mFilter == FilterMode::Nearest) ? GL_NEAREST : GL_LINEAR);
-		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
-		mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
-		if (overlay)
-		{
-			mGl.ActiveTexture(GL_TEXTURE0 + 1);
-			mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
-			mGl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
-			mGl.ActiveTexture(GL_TEXTURE0);
-		}
+		bindTexture(1, overlay ? mOverlay : 0, filter);
+		bindTexture(0, source, filter);
 		mGl.Uniform2f(mSizeLocation, static_cast<GLfloat>(sourceWidth), static_cast<GLfloat>(sourceHeight));
 		mGl.Uniform1i(mPixelArtLocation, (presentation.mFilter == FilterMode::PixelArt) ? 1 : 0);
 		mGl.Uniform1i(mShaderLocation, static_cast<GLint>(presentation.mShader));
@@ -468,9 +565,7 @@ void main()
 			mOverlayWidth = overlay->getWidth();
 			mOverlayHeight = overlay->getHeight();
 		}
-		mGl.BindTexture(GL_TEXTURE_2D, mOverlay);
-		mGl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
-		mGl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, overlay->getWidth(), overlay->getHeight(), GL_RGBA, GL_UNSIGNED_BYTE, overlay->getPixels());
+		writeTexture(mOverlay, *overlay);
 		mOverlayOn = true;
 	}
 
@@ -540,9 +635,7 @@ void main()
 	{
 		if (nullptr == mContext)
 			return false;
-		mGl.BindTexture(GL_TEXTURE_2D, static_cast<GLuint>(texture));
-		mGl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
-		mGl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, image.getWidth(), image.getHeight(), GL_RGBA, GL_UNSIGNED_BYTE, image.getPixels());
+		writeTexture(static_cast<GLuint>(texture), image);
 		return true;
 	}
 

@@ -32,7 +32,8 @@ namespace hanahanu::platform::gpu
 		int32 mOverlayOn = 0;
 		int32 mShader = 0;
 		int32 mLinear = 0;			// the sampler: s1 if not 0, else s0
-		int32 mPad[2] = {};
+		uint32 mImageIndex = 0;		// d3d12 bindless: the image's and the overlay's views in the shader-visible heap
+		uint32 mOverlayIndex = 0;
 	};
 	static_assert(sizeof(D3dPresentConstants) == 32);
 

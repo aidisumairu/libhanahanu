@@ -27,6 +27,8 @@ namespace hanahanu::platform::gpu
 			name = reinterpret_cast<result (HANAHANU_GL_API*) parameters>(SDL_GL_GetProcAddress("gl" #name));
 		HANAHANU_GL_OPTIONAL_FUNCTIONS(HANAHANU_GL_LOAD_OPTIONAL)
 		#undef HANAHANU_GL_LOAD_OPTIONAL
+		if (nullptr == SpecializeShader)
+			SpecializeShader = reinterpret_cast<decltype(SpecializeShader)>(SDL_GL_GetProcAddress("glSpecializeShaderARB"));
 		return ok;
 	}
 

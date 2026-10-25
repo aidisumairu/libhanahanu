@@ -194,11 +194,13 @@ namespace hanahanu::platform::gpu
 	inline constexpr GLbitfield GL_SYNC_FLUSH_COMMANDS_BIT = 0x0001;
 	inline constexpr GLenum GL_TIMEOUT_EXPIRED = 0x911B;
 	inline constexpr GLenum GL_WAIT_FAILED = 0x911D;
+	inline constexpr GLenum GL_SHADER_BINARY_FORMAT_SPIR_V = 0x9551;
 
 	// Optional: timer queries (OpenGL 3.3; not in OpenGL ES 3.0), the version and extension queries, the debug output and
 	// groups (OpenGL 4.3 / KHR_debug), buffer storage (4.4 / ARB_buffer_storage) with mapping and sync objects (3.0, 3.2),
-	// base-vertex draws (3.2), immutable textures (4.2 / ARB_texture_storage; ES 3.0), sampler objects (3.3; ES 3.0);
-	// null where missing
+	// base-vertex draws (3.2), immutable textures (4.2 / ARB_texture_storage; ES 3.0), sampler objects (3.3; ES 3.0),
+	// direct state access (4.5 / ARB_direct_state_access, the textures' part), SPIR-V shaders (4.6 / ARB_gl_spirv:
+	// glSpecializeShaderARB loaded where the core name is missing); null where missing
 	#define HANAHANU_GL_OPTIONAL_FUNCTIONS(X) \
 		X(GetIntegerv, void, (GLenum name, GLint* values)) \
 		X(GetStringi, const GLubyte*, (GLenum name, GLuint index)) \
@@ -221,7 +223,7 @@ namespace hanahanu::platform::gpu
 		X(BeginQuery, void, (GLenum target, GLuint query)) \
 		X(EndQuery, void, (GLenum target)) \
 		X(GetQueryObjectiv, void, (GLuint query, GLenum name, GLint* value)) \
-		X(GetQueryObjectui64v, void, (GLuint query, GLenum name, GLuint64* value))
+		X(GetQueryObjectui64v, void, (GLuint query, GLenum name, GLuint64* value)) 		X(CreateTextures, void, (GLenum target, GLsizei count, GLuint* textures)) 		X(TextureParameteri, void, (GLuint texture, GLenum name, GLint value)) 		X(TextureStorage2D, void, (GLuint texture, GLsizei levels, GLenum format, GLsizei width, GLsizei height)) 		X(TextureSubImage2D, void, (GLuint texture, GLint level, GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, const void* pixels)) 		X(BindTextureUnit, void, (GLuint unit, GLuint texture)) 		X(ShaderBinary, void, (GLsizei count, const GLuint* shaders, GLenum format, const void* binary, GLsizei length)) 		X(SpecializeShader, void, (GLuint shader, const GLchar* entry, GLuint constantCount, const GLuint* indices, const GLuint* values))
 
 	struct GlFunctions
 	{

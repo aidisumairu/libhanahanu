@@ -64,6 +64,8 @@ namespace hanahanu::platform::gpu
 
 	private:
 		GLuint makeTexture(int width, int height, GLenum filter, bool alpha);
+		void writeTexture(GLuint texture, const Framebuffer& image);		// the whole texture from the image
+		void bindTexture(GLuint unit, GLuint texture, GLint filter);		// on that unit, with that filter
 		void endTiming();					// at present; then the finished queries read
 		bool buildProgram(std::string* outError);
 
@@ -75,6 +77,8 @@ namespace hanahanu::platform::gpu
 		bool mEs = false;						// OpenGL ES (Android)
 		bool mDebugGroups = false;				// KHR_debug's groups (the markers)
 		bool mTextureStorage = false;			// hasTextureStorage's query
+		bool mDsa = false;						// direct state access (4.5 / ARB_direct_state_access) for the textures
+		bool mSpirv = false;					// the program from SPIR-V (4.6 / ARB_gl_spirv); GLSL if it fails
 		std::string mDescription;
 		GLuint mProgram = 0;
 		GLint mSizeLocation = -1;

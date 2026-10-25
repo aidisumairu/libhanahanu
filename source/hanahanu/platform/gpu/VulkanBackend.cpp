@@ -1448,6 +1448,8 @@ namespace hanahanu::platform::gpu
 		mPresentSubmitted = false;
 		mImageIndex = -1;
 		mSlot = (mSlot + 1) % SLOT_COUNT;
+		vmaSetCurrentFrameIndex(mAllocator, ++mPresented);		// (VMA's budget fetched again)
+		checkBudget();
 	}
 
 	bool VulkanBackend::startImGui()

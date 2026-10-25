@@ -188,6 +188,7 @@ namespace hanahanu::platform::gpu
 		bool mDebugUtils = false;					// the instance has VK_EXT_debug_utils (the markers)
 		bool mMemoryBudget = false;					// VK_EXT_memory_budget enabled (VMA's budget the OS's, else its estimate)
 		int mSlot = 0;
+		uint32 mPresented = 0;
 		bool mRecording = false;
 		bool mUploadRecording = false;
 		std::vector<Texture> mDeferredTextures;		// dev textures removed during a present pass

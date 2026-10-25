@@ -39,13 +39,18 @@ elseif (HANAHANU_BUILD_SHADERS)
 	message(STATUS "SPIR-V: ${Vulkan_GLSLANG_VALIDATOR_EXECUTABLE}")
 endif()
 
-# hanahanu_add_spirv(TARGET <target> SOURCE_DIR <dir> OUTPUT_DIR <dir> SHADERS <file>... DEPENDS <file>...): each GLSL shader
-# into <OUTPUT_DIR>/<file>.h (a uint32 array named SPIRV_<FILE>, e.g. vulkan_frame.frag -> SPIRV_VULKAN_FRAME_FRAG), with
-# HANAHANU_BUILD_SHADERS only; the outputs are committed
+# hanahanu_add_spirv(TARGET <target> SOURCE_DIR <dir> OUTPUT_DIR <dir> SHADERS <file>... DEPENDS <file>... [OPENGL]): each
+# GLSL shader into <OUTPUT_DIR>/<file>.h (a uint32 array named SPIRV_<FILE>, e.g. vulkan_frame.frag -> SPIRV_VULKAN_FRAME_FRAG),
+# with HANAHANU_BUILD_SHADERS only; the outputs are committed. For Vulkan 1.1, or with OPENGL for OpenGL (4.6 / ARB_gl_spirv)
 function(hanahanu_add_spirv)
-	cmake_parse_arguments(ARG "" "TARGET;SOURCE_DIR;OUTPUT_DIR" "SHADERS;DEPENDS" ${ARGN})
+	cmake_parse_arguments(ARG "OPENGL" "TARGET;SOURCE_DIR;OUTPUT_DIR" "SHADERS;DEPENDS" ${ARGN})
 	if (NOT HANAHANU_BUILD_SHADERS)
 		return()
+	endif()
+	if (ARG_OPENGL)
+		set(environment -G --target-env opengl)
+	else()
+		set(environment -V --target-env vulkan1.1)
 	endif()
 	set(outputs)
 	foreach(shader IN LISTS ARG_SHADERS)
@@ -53,7 +58,7 @@ function(hanahanu_add_spirv)
 		string(REPLACE "." "_" variable "${variable}")
 		set(output "${ARG_OUTPUT_DIR}/${shader}.h")
 		add_custom_command(OUTPUT "${output}"
-			COMMAND "${Vulkan_GLSLANG_VALIDATOR_EXECUTABLE}" -V --target-env vulkan1.1 --vn "${variable}" -o "${output}" "${ARG_SOURCE_DIR}/${shader}"
+			COMMAND "${Vulkan_GLSLANG_VALIDATOR_EXECUTABLE}" ${environment} --vn "${variable}" -o "${output}" "${ARG_SOURCE_DIR}/${shader}"
 			DEPENDS "${ARG_SOURCE_DIR}/${shader}" ${ARG_DEPENDS}
 			COMMENT "SPIR-V: ${shader}"
 			VERBATIM)

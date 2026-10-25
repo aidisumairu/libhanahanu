@@ -3,6 +3,7 @@
 */
 
 #include "hanahanu/platform/gpu/GpuBackend.h"
+#include "hanahanu/core/Log.h"
 #include "hanahanu/platform/Window.h"
 #include "hanahanu/platform/gpu/OpenGlBackend.h"
 #include "hanahanu/platform/gpu/SoftwareBackend.h"
@@ -126,6 +127,20 @@ namespace hanahanu::platform::gpu
 		if (caps.mResourceBindingTier != 0)
 			text += std::format("; resource binding tier {}", caps.mResourceBindingTier);
 		return text;
+	}
+
+	void GpuBackend::checkBudget()
+	{
+		uint64 usage = 0;
+		uint64 budget = 0;
+		if (!getGpuMemory(usage, budget) || budget == 0)
+			return;
+		const bool over = usage > budget;
+		if (over && !mOverBudget)
+			HANAHANU_LOG_WARNING("{} backend: over the GPU memory budget ({:.1f} of {:.1f} MB)", getBackendName(getType()), usage / 1048576.0, budget / 1048576.0);
+		else if (!over && mOverBudget)
+			HANAHANU_LOG_INFO("{} backend: within the GPU memory budget again ({:.1f} of {:.1f} MB)", getBackendName(getType()), usage / 1048576.0, budget / 1048576.0);
+		mOverBudget = over;
 	}
 
 	void GpuBackend::setCaps(BackendCaps caps, BackendCaps floor)
