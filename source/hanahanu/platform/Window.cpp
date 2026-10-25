@@ -24,6 +24,7 @@ namespace hanahanu::platform
 		}
 		mVideoStarted = true;
 		mTitle = config.mTitle;
+		mIconPng = config.mIconPng;
 		mWindowedWidth = config.mWidth;
 		mWindowedHeight = config.mHeight;
 		mStartFullscreen = config.mFullscreen;
@@ -61,6 +62,16 @@ namespace hanahanu::platform
 		}
 		SDL_SetWindowPosition(mWindow, x, y);
 		SDL_SetWindowMinimumSize(mWindow, 320, 224);
+		if (!mIconPng.empty())
+		{
+			if (SDL_Surface* icon = SDL_LoadPNG_IO(SDL_IOFromConstMem(mIconPng.data(), mIconPng.size()), true))
+			{
+				SDL_SetWindowIcon(mWindow, icon);
+				SDL_DestroySurface(icon);
+			}
+			else
+				HANAHANU_LOG_WARNING("Can't read the window's icon: {}", SDL_GetError());
+		}
 		mWindowFlags = flags;
 		return true;
 	}

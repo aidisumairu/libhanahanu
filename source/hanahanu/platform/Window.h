@@ -19,6 +19,7 @@
 
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -55,6 +56,7 @@ namespace hanahanu::platform
 		bool mFullscreen = false;
 		bool mVSync = true;
 		gpu::BackendType mBackend = gpu::BackendType::OpenGl;
+		std::span<const uint8> mIconPng;			// the window's icon as a PNG (kept by the caller); empty: the system's
 	};
 
 	class Window
@@ -120,6 +122,7 @@ namespace hanahanu::platform
 		std::unique_ptr<gpu::GpuBackend> mBackend;
 		ExtensionFactory mExtensionFactory;
 		std::string mTitle;
+		std::span<const uint8> mIconPng;
 		int mWindowedWidth = 0;					// size outside fullscreen, for the settings file
 		int mWindowedHeight = 0;
 		bool mStartFullscreen = false;
