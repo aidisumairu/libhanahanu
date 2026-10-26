@@ -26,6 +26,7 @@ set(HANAHANU_AGILITY_DIR "${HANAHANU_AGILITY_DIR}" CACHE INTERNAL "")		# (hanaha
 if (NOT EXISTS "${HANAHANU_AGILITY_DIR}/include/d3d12.h")
 	message(FATAL_ERROR "The DirectX 12 Agility SDK isn't at ${HANAHANU_AGILITY_DIR}")
 endif()
+hanahanu_add_notice("DirectX 12 Agility SDK ${HANAHANU_AGILITY_VERSION} (D3D12Core.dll)" "${HANAHANU_AGILITY_DIR}/../../LICENSE.txt")
 add_library(hanahanu_agility INTERFACE)
 add_library(hanahanu::agility ALIAS hanahanu_agility)
 target_include_directories(hanahanu_agility SYSTEM BEFORE INTERFACE "${HANAHANU_AGILITY_DIR}/include")

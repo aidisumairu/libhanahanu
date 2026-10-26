@@ -16,6 +16,7 @@ FetchContent_Declare(imgui
 	URL_HASH "SHA256=${HANAHANU_IMGUI_SHA256}"
 	DOWNLOAD_EXTRACT_TIMESTAMP ON)
 FetchContent_MakeAvailable(imgui)		# ImGui has no CMake project: only the sources are made available
+hanahanu_add_notice("Dear ImGui ${HANAHANU_IMGUI_VERSION}" "${imgui_SOURCE_DIR}/LICENSE.txt")
 
 add_library(hanahanu_imgui STATIC
 	"${imgui_SOURCE_DIR}/imgui.cpp"

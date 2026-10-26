@@ -27,6 +27,18 @@ if (NOT TARGET Vulkan::Headers)
 endif()
 message(STATUS "Vulkan headers: ${Vulkan_INCLUDE_DIRS} (${Vulkan_VERSION})")
 
+# The headers' notice: their own copyright comment (no license file ships beside them)
+file(READ "${Vulkan_INCLUDE_DIRS}/vulkan/vulkan_core.h" vulkanCore LIMIT 1024)
+string(REGEX MATCH "Copyright[^
+]*
+[^S]*SPDX-License-Identifier:[^
+]*" vulkanNotice "${vulkanCore}")
+string(REPLACE "** " "" vulkanNotice "${vulkanNotice}")
+string(REPLACE "**" "" vulkanNotice "${vulkanNotice}")
+file(WRITE "${CMAKE_BINARY_DIR}/generated/hanahanu/VulkanHeadersNotice.txt" "${vulkanNotice}
+")
+hanahanu_add_notice("Vulkan headers ${Vulkan_VERSION}" "${CMAKE_BINARY_DIR}/generated/hanahanu/VulkanHeadersNotice.txt")
+
 add_library(hanahanu_vulkan_headers INTERFACE)
 add_library(hanahanu::vulkan_headers ALIAS hanahanu_vulkan_headers)
 target_link_libraries(hanahanu_vulkan_headers INTERFACE Vulkan::Headers)

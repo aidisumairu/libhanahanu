@@ -23,6 +23,8 @@ if (PROJECT_IS_TOP_LEVEL)
 endif()
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake")
 
+include(HanahanuNotices)
+hanahanu_add_notice("libhanahanu" "${CMAKE_CURRENT_LIST_DIR}/LICENSE")
 include(HanahanuCompilerOptions)
 include(HanahanuSDL3)
 include(HanahanuVulkan)

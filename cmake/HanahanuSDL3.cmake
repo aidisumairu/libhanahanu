@@ -29,6 +29,7 @@ FetchContent_Declare(SDL3
 	EXCLUDE_FROM_ALL
 	SYSTEM)
 FetchContent_MakeAvailable(SDL3)
+hanahanu_add_notice("SDL ${HANAHANU_SDL3_VERSION}" "${sdl3_SOURCE_DIR}/LICENSE.txt")
 
 if (NOT TARGET SDL3::SDL3)
 	add_library(SDL3::SDL3 ALIAS SDL3-static)
