@@ -1108,8 +1108,8 @@ namespace hanahanu::platform::gpu
 			legacy[i].image = b.image;
 			legacy[i].subresourceRange = b.subresourceRange;
 		}
-		mVk.vkCmdPipelineBarrier(commands, (source != 0) ? source : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-			(destination != 0) ? destination : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, count, legacy.data());
+		mVk.vkCmdPipelineBarrier(commands, (source != 0) ? source : VkPipelineStageFlags(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT),
+			(destination != 0) ? destination : VkPipelineStageFlags(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT), 0, 0, nullptr, 0, nullptr, count, legacy.data());
 	}
 
 	void VulkanBackend::beginMarker(const char* name)

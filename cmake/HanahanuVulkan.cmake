@@ -20,7 +20,7 @@ if (WIN32 AND NOT DEFINED ENV{VULKAN_SDK})
 	endif()
 endif()
 
-find_package(Vulkan COMPONENTS glslangValidator)
+find_package(Vulkan OPTIONAL_COMPONENTS glslangValidator)		# (only HANAHANU_BUILD_SHADERS needs it)
 if (NOT TARGET Vulkan::Headers)
 	message(FATAL_ERROR "The Vulkan SDK is needed (https://vulkan.lunarg.com/sdk/home; VULKAN_SDK names it): its headers "
 		"for the vulkan backend")
