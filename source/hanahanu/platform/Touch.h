@@ -71,6 +71,7 @@ namespace hanahanu::platform
 		void releaseAll();
 		void endFrame();									// the presses and releases start over
 		bool isAnyHeld() const;
+		bool isAnyEnabled() const;							// (an engine shows controls: e.g. the mouse from fingers left out)
 
 	private:
 		void moveStick(TouchControl& control, float x, float y);

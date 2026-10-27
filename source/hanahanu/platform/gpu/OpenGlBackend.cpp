@@ -190,13 +190,15 @@ void main()
 			mGl.GetIntegerv(GL_NUM_EXTENSIONS, &extensionCount);
 		}
 		bool khrDebug = false, bufferStorage = false, textureStorage = false, dsa = false, spirv = false, anisotropic = false;
-		bool timerQuery = false;
+		bool timerQuery = false, esBufferStorage = false, esBaseVertex = false;
 		for (GLint i = 0; i < extensionCount && nullptr != mGl.GetStringi; ++i)
 		{
 			const GLubyte* name = mGl.GetStringi(GL_EXTENSIONS, GLuint(i));
 			const std::string_view extension = (nullptr != name) ? reinterpret_cast<const char*>(name) : "";
 			khrDebug = khrDebug || extension == "GL_KHR_debug";
 			timerQuery = timerQuery || extension == "GL_EXT_disjoint_timer_query";
+			esBufferStorage = esBufferStorage || extension == "GL_EXT_buffer_storage";
+			esBaseVertex = esBaseVertex || extension == "GL_EXT_draw_elements_base_vertex" || extension == "GL_OES_draw_elements_base_vertex";
 			bufferStorage = bufferStorage || extension == "GL_ARB_buffer_storage";
 			textureStorage = textureStorage || extension == "GL_ARB_texture_storage";
 			dsa = dsa || extension == "GL_ARB_direct_state_access";
@@ -219,6 +221,22 @@ void main()
 				load(mGl.PopDebugGroup, "glPopDebugGroupKHR");
 			}
 			khrDebug = khrDebug || core32;
+			// Buffer storage (EXT_buffer_storage: Adreno, Mali; the persistent ring, docs/android/OPENGLESGUIDESSAMSUNG.md 2:
+			// no glBufferData per draw) and base-vertex draws (core in 3.2, else EXT / OES)
+			mGl.BufferStorage = nullptr;
+			if (esBufferStorage)
+			{
+				load(mGl.BufferStorage, "glBufferStorageEXT");
+				bufferStorage = true;
+			}
+			if (!core32)
+			{
+				mGl.DrawElementsBaseVertex = nullptr;
+				if (esBaseVertex)
+					load(mGl.DrawElementsBaseVertex, "glDrawElementsBaseVertexEXT");
+				if (esBaseVertex && nullptr == mGl.DrawElementsBaseVertex)
+					load(mGl.DrawElementsBaseVertex, "glDrawElementsBaseVertexOES");
+			}
 			mGl.GetQueryObjectiv = nullptr;
 			mGl.GetQueryObjectui64v = nullptr;
 			if (timerQuery)
@@ -228,7 +246,7 @@ void main()
 			}
 		}
 		// The 4.x paths (docs/GRAPHICS_BACKENDS.md 3.2, 3.3), each queried: buffer storage (4.4) for persistent mapping (the
-		// desktop only: ES 3.0 has none), immutable textures (4.2; core in ES 3.0); sync objects are 3.2 / ES 3.0 core
+		// desktop; ES with EXT_buffer_storage, above), immutable textures (4.2; core in ES 3.0); sync objects are 3.2 / ES 3.0 core
 		bufferStorage = (bufferStorage || atLeast(4, 4)) && nullptr != mGl.BufferStorage && nullptr != mGl.MapBufferRange
 			&& nullptr != mGl.FenceSync && nullptr != mGl.ClientWaitSync && nullptr != mGl.DeleteSync && nullptr != mGl.DrawElementsBaseVertex;
 		mTextureStorage = (textureStorage || atLeast(4, 2) || mEs) && nullptr != mGl.TexStorage2D;

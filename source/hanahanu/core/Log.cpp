@@ -10,6 +10,10 @@
 #include <mutex>
 #include <vector>
 
+#if defined(__ANDROID__)
+	#include <android/log.h>
+#endif
+
 
 namespace hanahanu::log
 {
@@ -120,7 +124,12 @@ namespace hanahanu::log
 		std::lock_guard lock(gMutex);
 		if (gConsoleOutput)
 		{
+#if defined(__ANDROID__)
+			// (Android's console is logcat: stderr goes nowhere)
+			__android_log_write(ANDROID_LOG_INFO, "hanahanu", line.c_str());
+#else
 			fputs(line.c_str(), stderr);
+#endif
 		}
 		if (nullptr != gFile)
 		{

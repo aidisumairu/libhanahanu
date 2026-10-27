@@ -88,9 +88,9 @@ colour-only, cleared whole at the start of the present pass; immutable textures 
 
 Gaps, left on purpose for now (to revisit if a device shows a cost):
 
-- **The ES tier is the floor**: no persistent mapping (`EXT_buffer_storage`, which Adreno and Mali have, isn't read),
-  so an extension's floor path re-specifies its buffers per draw (`glBufferData`: orphaning; Samsung 2 warns of it).
-  A ring on `EXT_buffer_storage` (or unsynchronized `glMapBufferRange` with fences) is the upgrade.
+- **Persistent mapping only with `EXT_buffer_storage`** (read since 2026-10-27: `glBufferStorageEXT`, base-vertex draws
+  core in ES 3.2 or by EXT / OES; tier mid): without it an extension re-specifies its buffers per draw (`glBufferData`).
+  On an Adreno 840 that per-draw path cost Hanatoka's renderer 22 ms of CPU a frame in a heavy scene; the ring, 2 ms.
 - **Precision**: the shaders are `highp` throughout (correct first; the guides want `mediump` for colours).
 - **No program binary cache** (`glGetProgramBinary`): a handful of programs, linked once at start.
 - **No `KHR_no_error`** in Release builds.

@@ -132,6 +132,11 @@ namespace hanahanu::platform
 		return std::any_of(mControls.begin(), mControls.end(), [](const TouchControl& control) { return control.mHeld; });
 	}
 
+	bool TouchControls::isAnyEnabled() const
+	{
+		return std::any_of(mControls.begin(), mControls.end(), [](const TouchControl& control) { return control.mEnabled; });
+	}
+
 	void TouchControls::moveStick(TouchControl& control, float x, float y)
 	{
 		const float dx = x - control.mX;

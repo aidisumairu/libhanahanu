@@ -267,8 +267,10 @@ namespace hanahanu::platform
 		// API 30 / 31 (looked up: the APK runs from API 26); "always": the player's cap may need a mode switch that isn't seamless
 		using SetFrameRate = int32_t (*)(ANativeWindow*, float, int8_t);
 		using SetFrameRateWithStrategy = int32_t (*)(ANativeWindow*, float, int8_t, int8_t);
-		static const auto withStrategy = reinterpret_cast<SetFrameRateWithStrategy>(dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRateWithChangeStrategy"));
-		static const auto plain = reinterpret_cast<SetFrameRate>(dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate"));
+		// (in libandroid.so: RTLD_DEFAULT searches only the app's own global libraries, which it isn't one of)
+		static void* const android = dlopen("libandroid.so", RTLD_NOW);
+		static const auto withStrategy = reinterpret_cast<SetFrameRateWithStrategy>((nullptr != android) ? dlsym(android, "ANativeWindow_setFrameRateWithChangeStrategy") : nullptr);
+		static const auto plain = reinterpret_cast<SetFrameRate>((nullptr != android) ? dlsym(android, "ANativeWindow_setFrameRate") : nullptr);
 		constexpr int8_t COMPATIBILITY_DEFAULT = 0, CHANGE_ALWAYS = 1;
 		ANativeWindow* window = static_cast<ANativeWindow*>(surface);
 		const float rate = float(mFrameRate);

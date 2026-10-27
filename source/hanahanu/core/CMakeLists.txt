@@ -21,3 +21,6 @@ add_library(hanahanu_core STATIC
 add_library(hanahanu::core ALIAS hanahanu_core)
 hanahanu_target_options(hanahanu_core)
 target_include_directories(hanahanu_core PUBLIC "${PROJECT_SOURCE_DIR}/source")
+if (ANDROID)
+	target_link_libraries(hanahanu_core PRIVATE log)		# (Log.cpp: the console is logcat)
+endif()
