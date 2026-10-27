@@ -9,12 +9,14 @@
 *	  int fire = touch.addButton(x, y, radius);
 *	  touch.handleEvent(event, windowWidth, windowHeight);   // every SDL event
 *	  touch.getControl(stick).mStickX …; touch.getControl(fire).mHeld …
-*	  touch.endFrame();                           // after the game read it: the presses start over
+*	  for (const TouchEvent& e : touch.getFreeEvents()) …   // fingers on no control: the engine's menus
+*	  touch.endFrame();                           // after the game read it: the presses (and free events) start over
 *
 *	A finger owns the control it landed on until it lifts (a button stays held as the thumb drifts off, the stick keeps
 *	tracking past its rim); every control is released when the fingers are cancelled, the window loses the focus or the
-*	app goes to the background. An engine that reads touch this way turns SDL's touch-to-mouse events off
-*	(SDL_HINT_TOUCH_MOUSE_EVENTS "0") once its menus read the fingers too.
+*	app goes to the background. A finger that lands on no control (or with none enabled) is the frame's free events, in
+*	order, for an engine's menus; its input then leaves out the mouse SDL makes from fingers (SDL_HINT_TOUCH_MOUSE_EVENTS
+*	can stay on for a dev UI that reads touch as the mouse).
 */
 
 #pragma once
@@ -30,6 +32,16 @@ namespace hanahanu::platform
 {
 
 	enum class TouchControlKind : uint8	{ Stick, Button };
+
+	// A finger owning no control: down, moved, lifted, or every finger cancelled (focus loss, background; no finger)
+	enum class TouchEventKind : uint8	{ Down, Move, Up, Cancel };
+	struct TouchEvent
+	{
+		TouchEventKind mKind = TouchEventKind::Down;
+		uint64 mFinger = 0;
+		float mX = 0.0f;						// window coordinates
+		float mY = 0.0f;
+	};
 
 	struct TouchControl
 	{
@@ -67,9 +79,10 @@ namespace hanahanu::platform
 		bool handleEvent(const SDL_Event& event, float windowWidth, float windowHeight);
 		bool fingerDown(uint64 finger, float x, float y);
 		bool fingerMove(uint64 finger, float x, float y);
-		bool fingerUp(uint64 finger);
+		bool fingerUp(uint64 finger, float x = 0.0f, float y = 0.0f);
 		void releaseAll();
-		void endFrame();									// the presses and releases start over
+		void endFrame();									// the presses, releases and free events start over
+		const std::vector<TouchEvent>& getFreeEvents() const	{ return mFree; }
 		bool isAnyHeld() const;
 		bool isAnyEnabled() const;							// (an engine shows controls: e.g. the mouse from fingers left out)
 
@@ -79,6 +92,7 @@ namespace hanahanu::platform
 
 	private:
 		std::vector<TouchControl> mControls;
+		std::vector<TouchEvent> mFree;
 	};
 
 	// The touch layout's unit for a control's size: a fraction of the short edge, never under 48 dp (the display's

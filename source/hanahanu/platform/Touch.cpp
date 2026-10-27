@@ -44,7 +44,7 @@ namespace hanahanu::platform
 		case SDL_EVENT_FINGER_MOTION:
 			return fingerMove(event.tfinger.fingerID, event.tfinger.x * windowWidth, event.tfinger.y * windowHeight);
 		case SDL_EVENT_FINGER_UP:
-			return fingerUp(event.tfinger.fingerID);
+			return fingerUp(event.tfinger.fingerID, event.tfinger.x * windowWidth, event.tfinger.y * windowHeight);
 		case SDL_EVENT_FINGER_CANCELED:
 		case SDL_EVENT_WINDOW_FOCUS_LOST:
 		case SDL_EVENT_WILL_ENTER_BACKGROUND:
@@ -72,7 +72,10 @@ namespace hanahanu::platform
 			}
 		}
 		if (nullptr == best)
+		{
+			mFree.push_back({ TouchEventKind::Down, finger, x, y });
 			return false;
+		}
 		best->mHeld = true;
 		best->mPressed = true;
 		best->mFinger = finger;
@@ -91,10 +94,11 @@ namespace hanahanu::platform
 				moveStick(control, x, y);
 			return true;		// (a button stays held wherever its finger goes)
 		}
+		mFree.push_back({ TouchEventKind::Move, finger, x, y });
 		return false;
 	}
 
-	bool TouchControls::fingerUp(uint64 finger)
+	bool TouchControls::fingerUp(uint64 finger, float x, float y)
 	{
 		for (TouchControl& control : mControls)
 		{
@@ -104,11 +108,13 @@ namespace hanahanu::platform
 				return true;
 			}
 		}
+		mFree.push_back({ TouchEventKind::Up, finger, x, y });
 		return false;
 	}
 
 	void TouchControls::releaseAll()
 	{
+		mFree.push_back({ TouchEventKind::Cancel, 0, 0.0f, 0.0f });
 		for (TouchControl& control : mControls)
 		{
 			if (control.mHeld)
@@ -118,6 +124,7 @@ namespace hanahanu::platform
 
 	void TouchControls::endFrame()
 	{
+		mFree.clear();
 		for (TouchControl& control : mControls)
 		{
 			control.mPressed = false;
