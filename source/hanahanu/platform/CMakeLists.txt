@@ -15,6 +15,8 @@ add_library(hanahanu_platform STATIC
 	Input.h
 	Platform.cpp
 	Platform.h
+	Touch.cpp
+	Touch.h
 	Window.cpp
 	Window.h
 	gpu/GlFunctions.cpp

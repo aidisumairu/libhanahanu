@@ -10,6 +10,12 @@
 *	Backends: the one asked for, else the next of the fallback chain (vulkan -> opengl -> opengl-software -> software;
 *	logged). setBackend() switches at run time; the SDL window is recreated when the backend needs other window flags
 *	(SDL_WINDOW_OPENGL / SDL_WINDOW_VULKAN), at its place and size; the caller uploads its image again.
+*
+*	Phones and tablets (docs/android/SCREENGUIDE.md): landscape and reverse landscape only (SDL_HINT_ORIENTATIONS, unless
+*	the engine set it first); fullscreen there is SDL's immersive mode, drawn into the cutouts; getSafeArea() is the part
+*	clear of cutouts and gesture bars (re-read on SDL_EVENT_WINDOW_SAFE_AREA_CHANGED and resizes). setFrameRate() asks
+*	Android's display for the engine's frame-rate cap (the surface's frame rate, API 30+), else a vsynced swap holds the
+*	display's default (60 on many 120 / 144 Hz phones); elsewhere it does nothing.
 */
 
 #pragma once
@@ -87,7 +93,9 @@ namespace hanahanu::platform
 		bool isFullscreen() const;
 		void toggleFullscreen()					{ setFullscreen(!isFullscreen()); }
 		double getDisplayRefreshRate() const;	// 0 if unknown
-		float getContentScale() const;			// the display's UI scale (1.0 at 100 %)
+		float getContentScale() const;			// the display's UI scale (1.0 at 100 %; Android: pixels per dp)
+		void getSafeArea(int& x, int& y, int& width, int& height) const;	// window coordinates; the whole window if none
+		void setFrameRate(double framesPerSecond);	// 0: no preference
 		void getWindowedSize(int& width, int& height) const;	// for the settings file
 
 		void setPresentation(const Presentation& presentation)	{ mPresentation = presentation; }
@@ -115,6 +123,7 @@ namespace hanahanu::platform
 	private:
 		bool startBackend(gpu::BackendType requested);
 		bool createSdlWindow(uint64 flags);
+		void applyFrameRate();
 
 	private:
 		SDL_Window* mWindow = nullptr;
@@ -128,6 +137,8 @@ namespace hanahanu::platform
 		bool mStartFullscreen = false;
 		Presentation mPresentation;
 		bool mVSync = true;
+		double mFrameRate = 0.0;
+		void* mFrameRateSurface = nullptr;		// the Android surface the frame rate was set on (it changes on resume)
 		bool mVideoStarted = false;
 		bool mImGui = false;
 	};

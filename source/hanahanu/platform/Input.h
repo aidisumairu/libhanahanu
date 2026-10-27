@@ -7,6 +7,11 @@
 *	  input.handleEvent(event);              // every SDL event
 *	  if (input.isKeyDown(SDL_SCANCODE_SPACE)) …
 *	  input.endFrame();                      // after the game read it: the motion and presses start over
+*
+*	The devices present (hasMouse, hasKeyboard, hasTouchscreen; the gamepads as connected), re-read each second for
+*	hot-plug: on Android Android's input devices (SDL lists no mouse or keyboard there; the on-screen keyboard isn't
+*	one); on Windows and Linux a mouse and keyboard are taken as present, the touchscreen from SDL's touch devices
+*	(Windows: also the system's digitizer flag, as SDL lists a touchscreen only after its first touch) or a finger seen.
 */
 
 #pragma once
@@ -59,10 +64,15 @@ namespace hanahanu::platform
 
 		const std::vector<GamepadState>& getGamepads() const	{ return mGamepads; }
 
+		bool hasMouse() const								{ return mHasMouse; }
+		bool hasKeyboard() const							{ return mHasKeyboard; }	// a physical one
+		bool hasTouchscreen() const							{ return mHasTouchscreen || mFingerSeen; }
+
 	private:
 		static bool validKey(int scancode)					{ return scancode >= 0 && scancode < KEY_COUNT; }
 		void addGamepad(uint32 id);
 		void removeGamepad(uint32 id);
+		void readDevices();
 
 	private:
 		std::array<bool, KEY_COUNT> mKeys = {};
@@ -75,6 +85,11 @@ namespace hanahanu::platform
 		float mWheel = 0.0f;
 		std::vector<GamepadState> mGamepads;
 		std::vector<void*> mGamepadHandles;					// SDL_Gamepad*, parallel to mGamepads
+		bool mHasMouse = true;
+		bool mHasKeyboard = true;
+		bool mHasTouchscreen = false;
+		bool mFingerSeen = false;
+		uint64 mDevicesReadMs = 0;
 		bool mStarted = false;
 	};
 

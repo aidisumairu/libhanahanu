@@ -6,6 +6,12 @@
 
 #include <algorithm>
 
+#if defined(SDL_PLATFORM_ANDROID)
+#include <jni.h>
+#elif defined(SDL_PLATFORM_WINDOWS)
+#include <windows.h>
+#endif
+
 
 namespace hanahanu::platform
 {
@@ -23,6 +29,7 @@ namespace hanahanu::platform
 			return false;
 		}
 		mStarted = true;		// gamepads already connected arrive as SDL_EVENT_GAMEPAD_ADDED
+		readDevices();
 		return true;
 	}
 
@@ -87,6 +94,10 @@ namespace hanahanu::platform
 					pad.mAxes[event.gaxis.axis] = std::max(-1.0f, float(event.gaxis.value) / 32767.0f);
 			}
 			break;
+		case SDL_EVENT_FINGER_DOWN:
+			if (event.tfinger.touchID != SDL_MOUSE_TOUCHID && event.tfinger.touchID != SDL_PEN_TOUCHID)
+				mFingerSeen = true;
+			break;
 		case SDL_EVENT_WINDOW_FOCUS_LOST:
 			releaseAll();
 			break;
@@ -101,6 +112,8 @@ namespace hanahanu::platform
 		mMouseDeltaX = 0.0f;
 		mMouseDeltaY = 0.0f;
 		mWheel = 0.0f;
+		if (mStarted && SDL_GetTicks() >= mDevicesReadMs + 1000)
+			readDevices();
 	}
 
 	void Input::releaseAll()
@@ -143,6 +156,72 @@ namespace hanahanu::platform
 			mGamepadHandles.erase(mGamepadHandles.begin() + std::ptrdiff_t(i));
 			return;
 		}
+	}
+
+	void Input::readDevices()
+	{
+		mDevicesReadMs = SDL_GetTicks();
+#if defined(SDL_PLATFORM_ANDROID)
+		// android.view.InputDevice: each device's sources; virtual ones (the on-screen keyboard) left out
+		constexpr jint SOURCE_KEYBOARD = 0x101, SOURCE_MOUSE = 0x2002, SOURCE_TOUCHSCREEN = 0x1002, KEYBOARD_TYPE_ALPHABETIC = 2;
+		JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+		if (nullptr == env || env->PushLocalFrame(16) < 0)
+			return;
+		bool mouse = false, keyboard = false, touchscreen = false;
+		jclass deviceClass = env->FindClass("android/view/InputDevice");
+		jmethodID getIds = deviceClass ? env->GetStaticMethodID(deviceClass, "getDeviceIds", "()[I") : nullptr;
+		jmethodID getDevice = deviceClass ? env->GetStaticMethodID(deviceClass, "getDevice", "(I)Landroid/view/InputDevice;") : nullptr;
+		jmethodID getSources = deviceClass ? env->GetMethodID(deviceClass, "getSources", "()I") : nullptr;
+		jmethodID isVirtual = deviceClass ? env->GetMethodID(deviceClass, "isVirtual", "()Z") : nullptr;
+		jmethodID getKeyboardType = deviceClass ? env->GetMethodID(deviceClass, "getKeyboardType", "()I") : nullptr;
+		if (getIds && getDevice && getSources && isVirtual && getKeyboardType)
+		{
+			if (jintArray ids = static_cast<jintArray>(env->CallStaticObjectMethod(deviceClass, getIds)))
+			{
+				const jsize count = env->GetArrayLength(ids);
+				std::vector<jint> list(static_cast<size_t>(count));
+				env->GetIntArrayRegion(ids, 0, count, list.data());
+				for (jint id : list)
+				{
+					jobject device = env->CallStaticObjectMethod(deviceClass, getDevice, id);
+					if (nullptr == device)
+						continue;
+					const jint sources = env->CallIntMethod(device, getSources);
+					if (!env->CallBooleanMethod(device, isVirtual))
+					{
+						mouse |= (sources & SOURCE_MOUSE) == SOURCE_MOUSE;
+						touchscreen |= (sources & SOURCE_TOUCHSCREEN) == SOURCE_TOUCHSCREEN;
+						keyboard |= (sources & SOURCE_KEYBOARD) == SOURCE_KEYBOARD
+							&& env->CallIntMethod(device, getKeyboardType) == KEYBOARD_TYPE_ALPHABETIC;
+					}
+					env->DeleteLocalRef(device);
+				}
+			}
+		}
+		if (env->ExceptionCheck())
+			env->ExceptionClear();
+		else
+		{
+			mHasMouse = mouse;
+			mHasKeyboard = keyboard;
+			mHasTouchscreen = touchscreen;
+		}
+		env->PopLocalFrame(nullptr);
+#else
+		bool touchscreen = false;
+		int count = 0;
+		if (SDL_TouchID* touches = SDL_GetTouchDevices(&count))
+		{
+			for (int i = 0; i < count; ++i)
+				touchscreen |= SDL_GetTouchDeviceType(touches[i]) == SDL_TOUCH_DEVICE_DIRECT;
+			SDL_free(touches);
+		}
+#if defined(SDL_PLATFORM_WINDOWS)
+		const int digitizer = GetSystemMetrics(SM_DIGITIZER);
+		touchscreen |= (digitizer & NID_READY) != 0 && (digitizer & (NID_INTEGRATED_TOUCH | NID_EXTERNAL_TOUCH)) != 0;
+#endif
+		mHasTouchscreen = touchscreen;
+#endif
 	}
 
 }

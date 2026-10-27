@@ -63,18 +63,20 @@ get the same picture. Worth it once an engine draws in HDR.
 
 ## Android: where it stands
 
-The reference is [docs/android/](docs/android/) (user, 2026-10-27). Planned (2026-10-27, for Hanatoka's Android block;
-general, so Hanuka can use it), nothing built yet:
+The reference is [docs/android/](docs/android/) (user, 2026-10-27). Built (2026-10-27; general, so Hanuka can use it;
+compiled for Android, not yet run on a device):
 
-- Landscape and reverse landscape only (`SDL_HINT_ORIENTATIONS`), the safe area (cutouts, gesture bars) re-read on
-  every resize.
-- The display's refresh rate asked for the engine's frame-rate cap (a 144 Hz phone stays at 60 now).
-- The input devices present (mouse, physical keyboard, touchscreen, gamepads), kept current on hot-plug.
-- Touch: SDL's touch-to-mouse events off; a touch router (a finger owns its control until it lifts, all released on
-  cancel / pause), a fixed virtual stick (radius clamp, dead zone, rescale), buttons (hit area past the art, held while
-  drifting), a layout unit from the short edge (≥ 48 dp) inside the safe area; an action state for the engine. The
-  engines draw the controls.
-- The OpenGL ES path checked against the GPU guides; the gaps listed here.
+- `Window`: landscape and reverse landscape only (`SDL_HINT_ORIENTATIONS` at default priority), `getSafeArea()` (cutouts,
+  gesture bars; SDL's immersive fullscreen draws into the cutouts), `setFrameRate()` (the surface's frame rate, API 30+,
+  so a 120 / 144 Hz phone leaves 60; re-applied on a new surface).
+- `Input`: `hasMouse` / `hasKeyboard` (physical) / `hasTouchscreen`, re-read each second (Android: `InputDevice` by JNI).
+- `Touch.h`: `TouchControls` (a finger owns its control until it lifts, all released on cancel / focus loss /
+  background; a fixed stick with a radius clamp and a rescaled dead zone; buttons with a hit area past the art, held
+  while drifting) and `touchUnit` (the short edge's fraction, at least 48 dp). SDL's finger events: Windows and Linux
+  touchscreens too (the Steam Deck's), the mouse's and pen's fingers ignored. The engines draw the controls and turn
+  SDL's touch-to-mouse events off once they read fingers.
+
+Not yet: the OpenGL ES path checked against the GPU guides (the gaps to list here).
 
 ## Dependencies
 

@@ -11,12 +11,18 @@
 #include <algorithm>
 #include <cmath>
 
+#if defined(SDL_PLATFORM_ANDROID)
+#include <android/native_window.h>
+#include <dlfcn.h>
+#endif
+
 
 namespace hanahanu::platform
 {
 
 	bool Window::create(const WindowConfig& config)
 	{
+		SDL_SetHintWithPriority(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight", SDL_HINT_DEFAULT);	// (the engine's own wins)
 		if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
 		{
 			HANAHANU_LOG_ERROR("SDL video subsystem: {}", SDL_GetError());
@@ -227,6 +233,56 @@ namespace hanahanu::platform
 		return (scale > 0.0f) ? scale : 1.0f;
 	}
 
+	void Window::getSafeArea(int& x, int& y, int& width, int& height) const
+	{
+		SDL_Rect area = {};
+		if (nullptr == mWindow || !SDL_GetWindowSafeArea(mWindow, &area) || area.w <= 0 || area.h <= 0)
+		{
+			area.x = area.y = 0;
+			if (nullptr != mWindow)
+				SDL_GetWindowSize(mWindow, &area.w, &area.h);
+		}
+		x = area.x;
+		y = area.y;
+		width = area.w;
+		height = area.h;
+	}
+
+	void Window::setFrameRate(double framesPerSecond)
+	{
+		mFrameRate = std::max(framesPerSecond, 0.0);
+		mFrameRateSurface = nullptr;
+		applyFrameRate();
+	}
+
+	void Window::applyFrameRate()
+	{
+#if defined(SDL_PLATFORM_ANDROID)
+		if (nullptr == mWindow)
+			return;
+		void* surface = SDL_GetPointerProperty(SDL_GetWindowProperties(mWindow), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+		if (nullptr == surface || surface == mFrameRateSurface)
+			return;
+		mFrameRateSurface = surface;
+		// API 30 / 31 (looked up: the APK runs from API 26); "always": the player's cap may need a mode switch that isn't seamless
+		using SetFrameRate = int32_t (*)(ANativeWindow*, float, int8_t);
+		using SetFrameRateWithStrategy = int32_t (*)(ANativeWindow*, float, int8_t, int8_t);
+		static const auto withStrategy = reinterpret_cast<SetFrameRateWithStrategy>(dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRateWithChangeStrategy"));
+		static const auto plain = reinterpret_cast<SetFrameRate>(dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate"));
+		constexpr int8_t COMPATIBILITY_DEFAULT = 0, CHANGE_ALWAYS = 1;
+		ANativeWindow* window = static_cast<ANativeWindow*>(surface);
+		const float rate = float(mFrameRate);
+		const int32_t result = (nullptr != withStrategy) ? withStrategy(window, rate, COMPATIBILITY_DEFAULT, CHANGE_ALWAYS)
+			: (nullptr != plain) ? plain(window, rate, COMPATIBILITY_DEFAULT) : 1;
+		if (result == 1)
+			HANAHANU_LOG_INFO("Window: the display's frame rate can't be asked for (Android before 11)");
+		else if (result != 0)
+			HANAHANU_LOG_WARNING("Window: asking the display for {:.0f} fps failed ({})", mFrameRate, result);
+		else
+			HANAHANU_LOG_INFO("Window: asked the display for {:.0f} fps", mFrameRate);
+#endif
+	}
+
 	void Window::getWindowedSize(int& width, int& height) const
 	{
 		width = mWindowedWidth;
@@ -249,6 +305,7 @@ namespace hanahanu::platform
 	{
 		if (nullptr != mBackend)
 			mBackend->present();
+		applyFrameRate();		// (Android: again on a new surface, after a resume)
 	}
 
 	bool Window::readOutput(Framebuffer& image)
