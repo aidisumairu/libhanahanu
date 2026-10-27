@@ -61,6 +61,21 @@ Also: ImGui's DX11 / DX12 backends (the dev UI only) compile their own shaders a
 SDR, and Windows composes an SDR swap chain on an HDR display itself; an HDR one would only add a paper-white mapping to
 get the same picture. Worth it once an engine draws in HDR.
 
+## Android: where it stands
+
+The reference is [docs/android/](docs/android/) (user, 2026-10-27). Planned (2026-10-27, for Hanatoka's Android block;
+general, so Hanuka can use it), nothing built yet:
+
+- Landscape and reverse landscape only (`SDL_HINT_ORIENTATIONS`), the safe area (cutouts, gesture bars) re-read on
+  every resize.
+- The display's refresh rate asked for the engine's frame-rate cap (a 144 Hz phone stays at 60 now).
+- The input devices present (mouse, physical keyboard, touchscreen, gamepads), kept current on hot-plug.
+- Touch: SDL's touch-to-mouse events off; a touch router (a finger owns its control until it lifts, all released on
+  cancel / pause), a fixed virtual stick (radius clamp, dead zone, rescale), buttons (hit area past the art, held while
+  drifting), a layout unit from the short edge (≥ 48 dp) inside the safe area; an action state for the engine. The
+  engines draw the controls.
+- The OpenGL ES path checked against the GPU guides; the gaps listed here.
+
 ## Dependencies
 
 Fetched at configure time, nothing of them in the repo: SDL3 (pinned release, or `HANAHANU_USE_SYSTEM_SDL3=ON`), Dear

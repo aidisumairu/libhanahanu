@@ -28,6 +28,11 @@ Rules (the user's, as in both engines):
   `D3D12MemoryAllocator-3.2.0`, `VulkanMemoryAllocator-3.4.0`, `volk-1.4.350`, `microsoft.direct3d.d3d12.1.619.6` (the
   Agility SDK: cmake/HanahanuAgility.cmake, `hanahanu_use_agility(<executable>)`). Other new dependencies need the user's
   yes first.
+- **Android work follows [docs/android/](docs/android/)** (user, 2026-10-27): SCREENGUIDE.md (orientation, insets,
+  configuration changes, input methods), TOUCHCONTROLSGUIDE.md (the touch router, stick, buttons), and for the OpenGL
+  ES / Vulkan paths on Android the GPU guides (OPENGLESGUIDES*.md, ADRENOGPUGUIDE.md, MALIGPUGUIDE.md,
+  VULKANGUIDESSAMSUNG.md). The general parts are built here; README.md's "Android" lists where they stand. The engines'
+  earlier decisions win over a guide's defaults (Hanatoka: arm64-v8a APKs only, OpenGL ES first).
 - `shaders/present_rules.glsl` and `present_rules.hlsl` are the same rules in two languages: change both.
 - A change here must keep both engines building: say which engine was checked (Hanatoka is switched over first; Hanuka
   adopts it in its own session).
