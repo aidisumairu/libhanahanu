@@ -173,7 +173,9 @@ namespace hanahanu::platform::gpu
 		// Swapchain
 		VkSwapchainKHR mSwapchain = VK_NULL_HANDLE;
 		VkFormat mSwapchainFormat = VK_FORMAT_UNDEFINED;
-		VkExtent2D mExtent = {};
+		VkExtent2D mExtent = {};					// the swapchain's (the panel's way round when pre-rotated)
+		VkExtent2D mOutput = {};					// the window's: what's drawn, before the rotation
+		int mRotation = 0;							// pre-rotation, quarter turns clockwise (Android's currentTransform)
 		bool mSwapchainReadable = false;			// TRANSFER_SRC (readOutput)
 		bool mSwapchainDirty = false;
 		std::vector<VkImage> mSwapchainImages;

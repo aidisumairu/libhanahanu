@@ -13,6 +13,7 @@ layout(push_constant) uniform PresentParameters
 	int pixelArt;
 	int overlayOn;
 	int shader;
+	int rotation;
 } p;
 
 #define PRESENT_SIZE p.size
@@ -27,5 +28,7 @@ layout(location = 0) out vec4 oColor;
 
 void main()
 {
-	oColor = presentPixel(vUv, gl_FragCoord.x);
+	// The window's x, before the pre-rotation (the CRT's mask columns; only its phase matters)
+	float column = (p.rotation == 1) ? gl_FragCoord.y : (p.rotation == 2) ? -gl_FragCoord.x : (p.rotation == 3) ? -gl_FragCoord.y : gl_FragCoord.x;
+	oColor = presentPixel(vUv, column);
 }

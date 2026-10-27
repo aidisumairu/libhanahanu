@@ -98,6 +98,11 @@ Gaps, left on purpose for now (to revisit if a device shows a cost):
   on those draws: the games' look needs it.
 - Vulkan is the guides' first choice on Adreno; Hanatoka's Android default is OpenGL ES (its choice).
 
+**Vulkan pre-rotation** (2026-10-28, seen right on an Adreno 840): `preTransform = currentTransform`, the swapchain the
+panel's way round, and the backend draws turned: the present quad (its uv by the push constants' rotation, the CRT
+mask's column the window's x), ImGui's draw lists (turned before the ImGui backend draws them), `readOutput` turned back.
+A turn of the phone (90 ↔ 270) comes as `VK_SUBOPTIMAL_KHR`, which remakes the swapchain.
+
 ## Dependencies
 
 Fetched at configure time, nothing of them in the repo: SDL3 (pinned release, or `HANAHANU_USE_SYSTEM_SDL3=ON`), Dear

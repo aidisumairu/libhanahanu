@@ -33,8 +33,21 @@ namespace hanahanu::platform::gpu
 			int32 mPixelArt;
 			int32 mOverlayOn;
 			int32 mShader;
-			int32 mUnused[3];
+			int32 mRotation;		// (also the quad's: VERTEX | FRAGMENT)
+			int32 mUnused[2];
 		};
+
+		// A rectangle in the window's coordinates (width × height) into the swapchain's, turned `rotation` quarter turns clockwise
+		Rect rotateRect(const Rect& rect, int rotation, float width, float height)
+		{
+			switch (rotation)
+			{
+				case 1:		return { height - rect.mY - rect.mHeight, rect.mX, rect.mHeight, rect.mWidth };
+				case 2:		return { width - rect.mX - rect.mWidth, height - rect.mY - rect.mHeight, rect.mWidth, rect.mHeight };
+				case 3:		return { rect.mY, width - rect.mX - rect.mWidth, rect.mHeight, rect.mWidth };
+				default:	return rect;
+			}
+		}
 
 		const VkDeviceSize STAGING_SIZE = 4 * 1024 * 1024;
 
@@ -400,6 +413,22 @@ namespace hanahanu::platform::gpu
 			return true;
 		}
 
+		// Pre-rotation (Android, the GPU guides): the swapchain the panel's way round, drawn turned by currentTransform
+		// so the compositor needn't turn it. The extent taken the window's way round whichever way it's reported
+		int rotation = 0;
+		switch (capabilities.currentTransform)
+		{
+			case VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR:	rotation = 1; break;
+			case VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR:	rotation = 2; break;
+			case VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR:	rotation = 3; break;
+			default: break;
+		}
+		if ((extent.width > extent.height) != (width > height))
+			std::swap(extent.width, extent.height);
+		const VkExtent2D output = extent;
+		if (rotation & 1)
+			std::swap(extent.width, extent.height);
+
 		if (VK_FORMAT_UNDEFINED == mSwapchainFormat)
 		{
 			// 8-bit UNORM (no sRGB conversion: the colours as the software renderer's)
@@ -458,6 +487,8 @@ namespace hanahanu::platform::gpu
 		}
 		mSwapchain = swapchain;
 		mExtent = extent;
+		mOutput = output;
+		mRotation = rotation;
 		mMinImageCount = imageCount;
 
 		uint32 count = 0;
@@ -580,7 +611,7 @@ namespace hanahanu::platform::gpu
 		};
 		const auto makeLayout = [this](VkDescriptorSetLayout setLayout, uint32 pushSize, VkPipelineLayout& layout)
 		{
-			VkPushConstantRange range { VK_SHADER_STAGE_FRAGMENT_BIT, 0, pushSize };
+			VkPushConstantRange range { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, pushSize };
 			VkPipelineLayoutCreateInfo info { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
 			info.setLayoutCount = 1;
 			info.pSetLayouts = &setLayout;
@@ -1254,7 +1285,7 @@ namespace hanahanu::platform::gpu
 		int width = 0;
 		int height = 0;
 		getOutputSize(width, height);
-		if (mSwapchainDirty || uint32(width) != mExtent.width || uint32(height) != mExtent.height)
+		if (mSwapchainDirty || uint32(width) != mOutput.width || uint32(height) != mOutput.height)
 		{
 			if (width <= 0 || height <= 0)
 				return;
@@ -1316,7 +1347,8 @@ namespace hanahanu::platform::gpu
 		const Texture& source = (nullptr != mGameTexture) ? *mGameTexture : mImage;
 		if (VK_NULL_HANDLE != source.mImage && source.mLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
 		{
-			const Rect rect = computeGameRect(int(mExtent.width), int(mExtent.height), source.mWidth, source.mHeight, presentation);
+			const Rect rect = rotateRect(computeGameRect(int(mOutput.width), int(mOutput.height), source.mWidth, source.mHeight, presentation), mRotation,
+				float(mOutput.width), float(mOutput.height));
 			const VkViewport viewport { rect.mX, rect.mY, rect.mWidth, rect.mHeight, 0.0f, 1.0f };
 			VkRect2D scissor { { int32(std::max(rect.mX, 0.0f)), int32(std::max(rect.mY, 0.0f)) }, { uint32(rect.mWidth), uint32(rect.mHeight) } };
 			scissor.extent.width = std::min(scissor.extent.width, mExtent.width - uint32(scissor.offset.x));
@@ -1326,10 +1358,10 @@ namespace hanahanu::platform::gpu
 			const bool overlay = mOverlayOn;		// (sampled by uv: also over a larger image)
 			const VkDescriptorSet set = mPresentSets[(nullptr != mGameTexture) ? 1 : 0][(presentation.mFilter == FilterMode::Nearest) ? 0 : 1];
 			PresentParameters parameters { { float(source.mWidth), float(source.mHeight) }, (presentation.mFilter == FilterMode::PixelArt) ? 1 : 0, overlay ? 1 : 0,
-				int32(presentation.mShader), {} };
+				int32(presentation.mShader), mRotation, {} };
 			mVk.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, mPresentPipeline);
 			mVk.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, mPresentLayout, 0, 1, &set, 0, nullptr);
-			mVk.vkCmdPushConstants(commands, mPresentLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(parameters), &parameters);
+			mVk.vkCmdPushConstants(commands, mPresentLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(parameters), &parameters);
 			mVk.vkCmdDraw(commands, 4, 1, 0, 0);
 		}
 		const VkViewport full { 0.0f, 0.0f, float(mExtent.width), float(mExtent.height), 0.0f, 1.0f };
@@ -1368,15 +1400,26 @@ namespace hanahanu::platform::gpu
 		waitSlot(slot);
 		mPresentSubmitted = true;
 
+		// The window's way round (pre-rotation turned it)
 		const bool bgra = (mSwapchainFormat == VK_FORMAT_B8G8R8A8_UNORM);
-		image.resize(int(mExtent.width), int(mExtent.height));
-		for (uint32 y = 0; y < mExtent.height; ++y)
+		const uint32 width = mOutput.width;
+		const uint32 height = mOutput.height;
+		image.resize(int(width), int(height));
+		for (uint32 y = 0; y < height; ++y)
 		{
-			const uint8* row = mReadback.mMapped + size_t(y) * mExtent.width * 4;
 			uint32* out = image.getRow(int(y));
-			for (uint32 x = 0; x < mExtent.width; ++x)
+			for (uint32 x = 0; x < width; ++x)
 			{
-				const uint8* p = row + x * 4;
+				uint32 sx = x;
+				uint32 sy = y;
+				switch (mRotation)
+				{
+					case 1:		sx = height - 1 - y;	sy = x;					break;
+					case 2:		sx = width - 1 - x;		sy = height - 1 - y;	break;
+					case 3:		sx = y;					sy = width - 1 - x;		break;
+					default:	break;
+				}
+				const uint8* p = mReadback.mMapped + (size_t(sy) * mExtent.width + sx) * 4;
 				out[x] = bgra ? ((uint32(p[2]) << 16) | (uint32(p[1]) << 8) | p[0]) : ((uint32(p[0]) << 16) | (uint32(p[1]) << 8) | p[2]);
 			}
 		}
@@ -1517,8 +1560,38 @@ namespace hanahanu::platform::gpu
 
 	void VulkanBackend::renderImGui()
 	{
-		if (mInPresentPass)
-			ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), mSlots[size_t(mSlot)].mCommands);
+		if (!mInPresentPass)
+			return;
+		ImDrawData* data = ImGui::GetDrawData();
+		if (0 != mRotation && nullptr != data)
+		{
+			// Pre-rotation: the draw lists turned as the game's image (the backend's projection has no rotation)
+			const ImVec2 origin = data->DisplayPos;
+			const ImVec2 size = data->DisplaySize;
+			const auto turn = [&](ImVec2 point)
+			{
+				const Rect rect = rotateRect({ point.x - origin.x, point.y - origin.y, 0.0f, 0.0f }, mRotation, size.x, size.y);
+				return ImVec2(rect.mX, rect.mY);
+			};
+			for (ImDrawList* list : data->CmdLists)
+			{
+				for (ImDrawVert& vertex : list->VtxBuffer)
+					vertex.pos = turn(vertex.pos);
+				for (ImDrawCmd& command : list->CmdBuffer)
+				{
+					const ImVec2 a = turn({ command.ClipRect.x, command.ClipRect.y });
+					const ImVec2 b = turn({ command.ClipRect.z, command.ClipRect.w });
+					command.ClipRect = { std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x), std::max(a.y, b.y) };
+				}
+			}
+			data->DisplayPos = { 0.0f, 0.0f };
+			if (mRotation & 1)
+			{
+				data->DisplaySize = { size.y, size.x };
+				data->FramebufferScale = { data->FramebufferScale.y, data->FramebufferScale.x };
+			}
+		}
+		ImGui_ImplVulkan_RenderDrawData(data, mSlots[size_t(mSlot)].mCommands);
 	}
 
 	uint64 VulkanBackend::createTexture(int width, int height)
