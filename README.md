@@ -76,7 +76,27 @@ compiled for Android, not yet run on a device):
   touchscreens too (the Steam Deck's), the mouse's and pen's fingers ignored. The engines draw the controls and turn
   SDL's touch-to-mouse events off once they read fingers.
 
-Not yet: the OpenGL ES path checked against the GPU guides (the gaps to list here).
+**The OpenGL ES path against the GPU guides** (checked 2026-10-27; OPENGLESGUIDES, the NVIDIA, Samsung, Adreno and Mali
+guides). Follows: an ES 3.0 context (the driver gives its highest compatible one), version and extensions queried;
+KHR_debug where present (core in ES 3.2, else its KHR-suffixed functions), the debug context in Debug builds; timer
+queries only with `EXT_disjoint_timer_query` (its EXT functions; a disjoint frame's result dropped): ES 3.0 has no
+`GL_TIME_ELAPSED`, and `eglGetProcAddress` may return a pointer for a function the driver lacks, so the ES-only paths
+go by the extension list; shaders compiled and linked once at start with their logs; the default framebuffer
+colour-only, cleared whole at the start of the present pass; immutable textures (`glTexStorage2D`, ES 3.0 core);
+16-bit indices; `glInvalidateFramebuffer` (`GlFunctions`, optional) for an extension's attachments it won't need
+(Hanatoka's renderer drops its depth at each frame's end); `glReadPixels` only for a screenshot.
+
+Gaps, left on purpose for now (to revisit if a device shows a cost):
+
+- **The ES tier is the floor**: no persistent mapping (`EXT_buffer_storage`, which Adreno and Mali have, isn't read),
+  so an extension's floor path re-specifies its buffers per draw (`glBufferData`: orphaning; Samsung 2 warns of it).
+  A ring on `EXT_buffer_storage` (or unsynchronized `glMapBufferRange` with fences) is the upgrade.
+- **Precision**: the shaders are `highp` throughout (correct first; the guides want `mediump` for colours).
+- **No program binary cache** (`glGetProgramBinary`): a handful of programs, linked once at start.
+- **No `KHR_no_error`** in Release builds.
+- An extension's shader that needs `discard` (Hanatoka's alpha test, the originals' blending) disables LRZ / early-Z
+  on those draws: the games' look needs it.
+- Vulkan is the guides' first choice on Adreno; Hanatoka's Android default is OpenGL ES (its choice).
 
 ## Dependencies
 

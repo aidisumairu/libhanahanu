@@ -111,6 +111,7 @@ namespace hanahanu::platform::gpu
 	inline constexpr GLenum GL_QUERY_RESULT = 0x8866;
 	inline constexpr GLenum GL_QUERY_RESULT_AVAILABLE = 0x8867;
 	inline constexpr GLenum GL_TIME_ELAPSED = 0x88BF;
+	inline constexpr GLenum GL_GPU_DISJOINT = 0x8FBB;			// (EXT_disjoint_timer_query, OpenGL ES)
 	inline constexpr GLenum GL_CLAMP_TO_EDGE = 0x812F;
 	inline constexpr GLenum GL_DEPTH_COMPONENT24 = 0x81A6;
 	inline constexpr GLenum GL_MIRRORED_REPEAT = 0x8370;
@@ -204,7 +205,7 @@ namespace hanahanu::platform::gpu
 	// base-vertex draws (3.2), immutable textures (4.2 / ARB_texture_storage; ES 3.0), sampler objects (3.3; ES 3.0) and
 	// the float parameters anisotropic filtering takes,
 	// anisotropic filtering's float parameters (1.0 / 1.1), direct state access (4.5 / ARB_direct_state_access, the textures' part), SPIR-V shaders (4.6 / ARB_gl_spirv:
-	// glSpecializeShaderARB loaded where the core name is missing); null where missing
+	// glSpecializeShaderARB loaded where the core name is missing), invalidating a framebuffer (4.3; ES 3.0); null where missing
 	#define HANAHANU_GL_OPTIONAL_FUNCTIONS(X) \
 		X(GetIntegerv, void, (GLenum name, GLint* values)) \
 		X(GetStringi, const GLubyte*, (GLenum name, GLuint index)) \
@@ -230,7 +231,7 @@ namespace hanahanu::platform::gpu
 		X(BeginQuery, void, (GLenum target, GLuint query)) \
 		X(EndQuery, void, (GLenum target)) \
 		X(GetQueryObjectiv, void, (GLuint query, GLenum name, GLint* value)) \
-		X(GetQueryObjectui64v, void, (GLuint query, GLenum name, GLuint64* value)) 		X(CreateTextures, void, (GLenum target, GLsizei count, GLuint* textures)) 		X(TextureParameteri, void, (GLuint texture, GLenum name, GLint value)) 		X(TextureStorage2D, void, (GLuint texture, GLsizei levels, GLenum format, GLsizei width, GLsizei height)) 		X(TextureSubImage2D, void, (GLuint texture, GLint level, GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, const void* pixels)) 		X(BindTextureUnit, void, (GLuint unit, GLuint texture)) 		X(ShaderBinary, void, (GLsizei count, const GLuint* shaders, GLenum format, const void* binary, GLsizei length)) 		X(SpecializeShader, void, (GLuint shader, const GLchar* entry, GLuint constantCount, const GLuint* indices, const GLuint* values))
+		X(GetQueryObjectui64v, void, (GLuint query, GLenum name, GLuint64* value)) 		X(InvalidateFramebuffer, void, (GLenum target, GLsizei count, const GLenum* attachments)) 		X(CreateTextures, void, (GLenum target, GLsizei count, GLuint* textures)) 		X(TextureParameteri, void, (GLuint texture, GLenum name, GLint value)) 		X(TextureStorage2D, void, (GLuint texture, GLsizei levels, GLenum format, GLsizei width, GLsizei height)) 		X(TextureSubImage2D, void, (GLuint texture, GLint level, GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, const void* pixels)) 		X(BindTextureUnit, void, (GLuint unit, GLuint texture)) 		X(ShaderBinary, void, (GLsizei count, const GLuint* shaders, GLenum format, const void* binary, GLsizei length)) 		X(SpecializeShader, void, (GLuint shader, const GLchar* entry, GLuint constantCount, const GLuint* indices, const GLuint* values))
 
 	struct GlFunctions
 	{

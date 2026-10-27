@@ -18,6 +18,7 @@
 #include <cstring>
 #include <format>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 
@@ -189,11 +190,13 @@ void main()
 			mGl.GetIntegerv(GL_NUM_EXTENSIONS, &extensionCount);
 		}
 		bool khrDebug = false, bufferStorage = false, textureStorage = false, dsa = false, spirv = false, anisotropic = false;
+		bool timerQuery = false;
 		for (GLint i = 0; i < extensionCount && nullptr != mGl.GetStringi; ++i)
 		{
 			const GLubyte* name = mGl.GetStringi(GL_EXTENSIONS, GLuint(i));
 			const std::string_view extension = (nullptr != name) ? reinterpret_cast<const char*>(name) : "";
 			khrDebug = khrDebug || extension == "GL_KHR_debug";
+			timerQuery = timerQuery || extension == "GL_EXT_disjoint_timer_query";
 			bufferStorage = bufferStorage || extension == "GL_ARB_buffer_storage";
 			textureStorage = textureStorage || extension == "GL_ARB_texture_storage";
 			dsa = dsa || extension == "GL_ARB_direct_state_access";
@@ -202,6 +205,28 @@ void main()
 		}
 		const auto atLeast = [&](GLint wantMajor, GLint wantMinor) { return !mEs && (major > wantMajor || (major == wantMajor && minor >= wantMinor)); };
 		khrDebug = khrDebug || atLeast(4, 3);
+		if (mEs)
+		{
+			// OpenGL ES (docs/android/OPENGLESGUIDESSAMSUNG.md 0.1: query, don't assume): KHR_debug is core in 3.2, else its
+			// functions carry the KHR suffix; timer queries only with EXT_disjoint_timer_query (its EXT functions; ES 3.0
+			// has no GL_TIME_ELAPSED). eglGetProcAddress may hand out a pointer for a name the driver lacks, so by extension
+			const auto load = [](auto& function, const char* name) { function = reinterpret_cast<std::remove_reference_t<decltype(function)>>(SDL_GL_GetProcAddress(name)); };
+			const bool core32 = major > 3 || (major == 3 && minor >= 2);
+			if (khrDebug && !core32)
+			{
+				load(mGl.DebugMessageCallback, "glDebugMessageCallbackKHR");
+				load(mGl.PushDebugGroup, "glPushDebugGroupKHR");
+				load(mGl.PopDebugGroup, "glPopDebugGroupKHR");
+			}
+			khrDebug = khrDebug || core32;
+			mGl.GetQueryObjectiv = nullptr;
+			mGl.GetQueryObjectui64v = nullptr;
+			if (timerQuery)
+			{
+				load(mGl.GetQueryObjectiv, "glGetQueryObjectivEXT");
+				load(mGl.GetQueryObjectui64v, "glGetQueryObjectui64vEXT");
+			}
+		}
 		// The 4.x paths (docs/GRAPHICS_BACKENDS.md 3.2, 3.3), each queried: buffer storage (4.4) for persistent mapping (the
 		// desktop only: ES 3.0 has none), immutable textures (4.2; core in ES 3.0); sync objects are 3.2 / ES 3.0 core
 		bufferStorage = (bufferStorage || atLeast(4, 4)) && nullptr != mGl.BufferStorage && nullptr != mGl.MapBufferRange
@@ -536,6 +561,10 @@ void main()
 			mQueryPending[mQueryActive] = true;
 			mQueryActive = -1;
 		}
+		// ES's disjoint timer: a power or clock change while timing makes the results meaningless; dropped
+		GLint disjoint = 0;
+		if (mEs && 0 != mQueries[0])
+			mGl.GetIntegerv(GL_GPU_DISJOINT, &disjoint);
 		for (int i = 0; i < QUERY_COUNT; ++i)
 		{
 			if (!mQueryPending[i])
@@ -546,7 +575,8 @@ void main()
 				continue;
 			GLuint64 nanoseconds = 0;
 			mGl.GetQueryObjectui64v(mQueries[i], GL_QUERY_RESULT, &nanoseconds);
-			mGpuMs = double(nanoseconds) / 1e6;
+			if (disjoint == 0)
+				mGpuMs = double(nanoseconds) / 1e6;
 			mQueryPending[i] = false;
 		}
 	}
