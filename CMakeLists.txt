@@ -11,7 +11,7 @@
 cmake_minimum_required(VERSION 3.28)
 
 project(libhanahanu
-	VERSION 0.1.0
+	VERSION 1.0.0
 	DESCRIPTION "The base Hanatoka Engine and Hanuka Engine share"
 	LANGUAGES C CXX)
 
